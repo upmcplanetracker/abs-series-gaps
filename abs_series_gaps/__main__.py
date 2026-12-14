@@ -109,7 +109,7 @@ def _locked_run(config):
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report
-        # first, then commit: if the commit fails, [NEW] shows again next run
+        # first, then commit: if the commit fails, NEW shows again next run
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
         store.finish()

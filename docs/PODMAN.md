@@ -14,7 +14,7 @@ read -rs T && printf %s "$T" | podman secret create hardcover_token - ; unset T
 ```bash
 mkdir -p ~/abs-series-gaps ~/.config/containers/systemd
 cp quadlet/abs-series-gaps.container ~/.config/containers/systemd/
-# edit Network=, ABS_URL= and any optional settings
+# edit Network=, ABS_URL= (add :PORT if ABS doesn't listen on 80) and any optional settings
 systemctl --user daemon-reload
 systemctl --user start abs-series-gaps
 journalctl --user -u abs-series-gaps -n 200

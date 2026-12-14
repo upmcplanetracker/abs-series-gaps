@@ -5,7 +5,7 @@ import sys
 
 from .http import expect, request_json
 from .models import OwnedBook, Series
-from .text import normalize
+from .text import clean_series_name, normalize
 
 PAGE_SIZE = 100
 
@@ -83,17 +83,22 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
     merged, item_ids = {}, {}
     for lib in books:
         for raw in _library_series(base_url, token, lib, get, warn):
-            key = normalize(raw["name"])
-            series = merged.setdefault(key, Series(raw["name"]))
+            items = [i for i in raw.get("books") or [] if isinstance(i, dict)]
+            # Sequences are parsed against the raw name; matching uses the cleaned one,
+            # so "William Gibson-Sprawl[1-3]" and "Sprawl" become one series.
+            owned = [to_owned(item, raw["name"]) for item in items]
+            author = Series(raw["name"], owned).author
+            name = clean_series_name(raw["name"], author)
+            key = normalize(name)
+            series = merged.setdefault(key, Series(name))
+            series.abs_names.add(raw["name"])
             seen_items = item_ids.setdefault(key, set())
-            for item in raw.get("books") or []:
-                if not isinstance(item, dict):
-                    continue
+            for item, book in zip(items, owned):
                 # The same library item listed twice would only add noise.
                 item_id = item.get("id")
                 if item_id:
                     if item_id in seen_items:
                         continue
                     seen_items.add(item_id)
-                series.books.append(to_owned(item, raw["name"]))
+                series.books.append(book)
     return sorted(merged.values(), key=lambda s: s.name.casefold())

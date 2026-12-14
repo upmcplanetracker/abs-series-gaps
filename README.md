@@ -3,10 +3,16 @@
 Lists books you are missing from series you partly own in [Audiobookshelf](https://github.com/advplyr/audiobookshelf), using [Hardcover](https://hardcover.app) as the catalog. Runs once or every N hours; the report goes to the log. Read-only; downloads nothing.
 
 ```text
-[GAP]   Series A: #3 Title [1234]
-[SOON]  Series B: #7 Title [5678] (2027-03-02)
-[CHECK] Series C: unsure match 'Series C Universe'; if right, pin it to 910
-Summary: 42 series, 1 with gaps, 1 need review, 0 failed, 87 Hardcover requests
+== A Court of Thorns and Roses · Sarah J. Maas
+   have: #1 A Court of Thorns and Roses, #2 A Court of Mist and Fury, ... (+3 more)
+   Hardcover: A Court of Thorns and Roses  https://hardcover.app/series/a-court-of-thorns-and-roses
+   [MISSING] #6 A Court of Splintered Harmony (2026-05-05) [430559]  https://hardcover.app/books/...
+   [SOON]    #7 A Court of Forgotten Melody (2027-01-12) [2472931]  https://hardcover.app/books/...
+
+== Four Past Midnight · Stephen King
+   have: Four Past Midnight
+   [CHECK]   you have "Four Past Midnight" itself; Hardcover splits it into 4 books, so it is probably a collection
+             to hide it, add to IGNORE_SERIES: Four Past Midnight
 ```
 
 Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Settings](docs/CONFIGURATION.md)

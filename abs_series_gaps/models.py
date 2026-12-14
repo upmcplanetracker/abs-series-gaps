@@ -20,6 +20,8 @@ class Series:
 
     name: str
     books: list = field(default_factory=list)
+    # The names ABS uses for it, before cleaning; shown when they differ.
+    abs_names: set = field(default_factory=set)
 
     @property
     def author(self):
@@ -38,3 +40,4 @@ class CatalogBook:
     title: str
     position: float
     release_date: str = ""
+    slug: str = ""

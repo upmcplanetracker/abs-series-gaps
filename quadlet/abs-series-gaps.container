@@ -5,7 +5,8 @@ Description=Audiobookshelf series gap report
 [Container]
 Image=ghcr.io/upmcplanetracker/abs-series-gaps:latest
 Pull=newer
-# Same network as Audiobookshelf; the URL host is its container name.
+# Same network as Audiobookshelf; the URL host is its container name. Add the port
+# ABS listens on inside its container if not 80 (e.g. PORT=13378 -> :13378).
 Network=audiobookshelf.network
 Environment=ABS_URL=http://audiobookshelf
 # Repeat every N hours (24 = daily, 168 = weekly).

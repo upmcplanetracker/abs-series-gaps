@@ -47,6 +47,14 @@ Effect: **loss** = silent data loss or wrong report, **crash** = traceback/loop 
 
 Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps held until the end, old report kept).
 
+## Readable report (Dec 2026, from the first real run)
+- `[GAP]` renamed `[MISSING]`; `[NEW]` became a `NEW` suffix on `[MISSING]`.
+- One block per series: name, author, ABS name if cleaned, owned books, Hardcover series link; book lines carry the Hardcover book link.
+- `[CHECK]` lines give the exact `PINS` / `IGNORE_SERIES` text to add.
+- Folder-style ABS names cleaned before matching and merged (`William Gibson-Sprawl[1-3]` -> `Sprawl`); more trailing words ignored (Sequence, Duology, ...).
+- Title equal to the series name now counts as owned (Mr. Penumbra false gap); owning the collection itself is a `[CHECK]`, not N missing (Four Past Midnight).
+- Cache version 3 (series slug and author, book slug).
+
 ## CI / image
 - Publish: unit tests gate the image; smoke builds share the GHA cache with the multi-arch push so QEMU only runs on a cache miss; prerelease tags no longer move `latest`; semver major/minor tags.
 - Dockerfile: bytecode precompiled (root filesystem is read-only, so it was recompiled every start).
