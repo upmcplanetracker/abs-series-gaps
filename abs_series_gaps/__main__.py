@@ -213,6 +213,28 @@ def _first_wait(env, hours, clock):
     return (left, last) if 0 < left <= hours * 3600 else (0, None)
 
 
+HEARTBEAT = 3600
+
+
+def _wait(seconds, sleep, clock):
+    """Sleep `seconds`, logging the time left every hour so the log shows the loop is alive.
+
+    The odd part of an hour is slept first, so each line shows whole hours left.
+    """
+    target = clock() + seconds
+    first = seconds % HEARTBEAT or HEARTBEAT
+    left = seconds
+    while left > 0:
+        chunk = min(first, left)
+        first = HEARTBEAT
+        sleep(chunk)
+        left -= chunk
+        if left > 0:
+            hours = round(left / 3600)
+            print(f"Waiting: next run in {hours} hour{'s' * (hours != 1)}, at {stamp(at=target)}",
+                  flush=True)
+
+
 def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     """Run once, or loop when an interval is set.
 
@@ -255,13 +277,13 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
                 return 2
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
-            sleep(wait)
+            _wait(wait, sleep, clock)
     while True:
         status = run_once()
         if not hours or status == 2:
             return status
         print(f"Next run {stamp(hours)} (every {hours} hours)", flush=True)
-        sleep(hours * 3600)
+        _wait(hours * 3600, sleep, clock)
 
 
 if __name__ == "__main__":

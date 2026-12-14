@@ -88,3 +88,7 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 ## Risks
 - Catalog errors and alternate editions cause false gaps.
 - Hardcover API is beta.
+
+## Release 0.3.4
+
+- Hourly heartbeat while loop mode waits (`_wait` in `__main__.py`): odd part of an hour slept first, so each line shows whole hours left; target time fixed at the start of the wait.
