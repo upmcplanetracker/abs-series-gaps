@@ -95,11 +95,40 @@ def owned_positions(series):
     return positions
 
 
+def owned_titles(series):
+    """Title keys of owned books.
+
+    "Saga: Book One" reduces to "saga", the series name, and would hide every
+    title, so such keys are dropped; a title that IS the series name
+    ("Mr. Penumbra's 24-Hour Bookstore") is kept.
+    """
+    name = series_key(series.name)
+    titles = set()
+    for book in series.books:
+        key = title_key(book.title)
+        if key and not (series_key(key) == name and normalize(book.title) != key):
+            titles.add(key)
+    return titles
+
+
+def collection_book(series, catalog):
+    """An owned book named like the series that no catalog entry matches, or None.
+
+    That is usually the omnibus itself ("Four Past Midnight"), so every entry
+    of the series would otherwise be reported as missing.
+    """
+    name = series_key(series.name)
+    listed = {title_key(b.title) for b in catalog}
+    for book in series.books:
+        if series_key(title_key(book.title)) == name and title_key(book.title) not in listed:
+            return book
+    return None
+
+
 def find_missing(series, catalog, owned_ids, today, include_fractional=False):
     """Split unowned catalog entries into (released, upcoming)."""
     positions = owned_positions(series)
-    # A key equal to the series name ("Series: Subtitle") would hide every such title.
-    titles = {title_key(b.title) for b in series.books} - {"", series_key(series.name)}
+    titles = owned_titles(series)
     released, upcoming = [], []
     for book in catalog:
         if not include_fractional and (book.position < 1 or book.position != int(book.position)):

@@ -15,11 +15,44 @@ def normalize(value):
 
 
 def series_key(value):
-    """Normalized series name without a trailing "series", "saga" or "trilogy"."""
-    return re.sub(r" (series|saga|trilogy)$", "", normalize(value))
+    """Normalized series name without trailing words like "series" or "trilogy".
+
+    Repeated, so "Sprawl Trilogy Series" and "The Dune Sequence" compare equal
+    to Hardcover's "Sprawl" and "Dune".
+    """
+    key, previous = normalize(value), None
+    while key != previous:
+        previous = key
+        key = re.sub(r" (series|saga|trilogy|sequence|duology|quartet|cycle|novels|books)$", "", key)
+    return key
 
 
 def title_key(value):
     """Normalized title without subtitle or bracketed edition notes."""
     value = re.sub(r"[\(\[].*?[\)\]]", " ", value or "")
     return normalize(value.split(":")[0])
+
+
+# Edition notes ABS often carries in a series name; they are not part of it.
+_EDITION = re.compile(
+    r"\s*[\(\[][^\)\]]*\b(editions?|full[- ]cast|dramati[sz]ed|unabridged|abridged|audio\w*)\b[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+
+
+def clean_series_name(name, author=""):
+    """Series name as a person would write it, from ABS's folder-style names.
+
+    "William Gibson-Sprawl[1-3]"                       -> "Sprawl"
+    "Robert A. Heinlein-Juveniles-#6-The Rolling Stones" -> "Juveniles"
+    "Harry Potter (Full-Cast Editions)"                 -> "Harry Potter"
+    The author prefix is dropped only when it is this series' author.
+    """
+    cleaned = _EDITION.sub("", name or "")
+    cleaned = re.sub(r"\s*\[[\d\s.,-]*\]\s*$", "", cleaned)        # [1-3]
+    cleaned = re.sub(r"\s*-\s*#\s*[\d.]+\s*(-.*)?$", "", cleaned)  # -#6-Title
+    prefix, dash, rest = cleaned.partition("-")
+    if dash and rest.strip() and author and normalize(prefix) == normalize(author):
+        cleaned = rest
+    cleaned = cleaned.strip(" -")
+    return cleaned or (name or "").strip()

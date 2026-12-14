@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 # Bump when the shape of cached lookups changes; older entries are then dropped.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 # Cached values that fail to decode are treated as missing and fetched again.
 DECODE_ERRORS = (ValueError, KeyError, TypeError)
 
@@ -86,7 +86,7 @@ class Store:
     def mark_gap(self, book_id):
         """Record a gap; True if it was not seen on an earlier run."""
         seen = self._db.execute("SELECT 1 FROM gaps WHERE book_id = ?", (book_id,)).fetchone()
-        # Held back until finish(), so an aborted run does not swallow [NEW] markers.
+        # Held back until finish(), so an aborted run does not swallow NEW markers.
         self._new.append((book_id,))
         return seen is None and not self.first_run
 

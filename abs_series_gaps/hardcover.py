@@ -6,6 +6,7 @@ from .http import ApiError, expect, request_json
 from .models import CatalogBook
 
 URL = "https://api.hardcover.app/v1/graphql"
+SITE = "https://hardcover.app"
 # Free plan is 60 requests/minute; stay just under it.
 MIN_INTERVAL = 1.1
 # Identifiers per editions query; each usually matches one edition, far under the row limit.
@@ -35,13 +36,13 @@ query SearchSeries($query: String!) {
 SERIES_BOOKS = """
 query SeriesBooks($id: Int!) {
   series(where: {id: {_eq: $id}}) {
-    id name
+    id name slug author { name }
     book_series(
       distinct_on: position
       order_by: [{position: asc}, {book: {users_count: desc}}]
       where: {compilation: {_eq: false},
               book: {canonical_id: {_is_null: true}, is_partial_book: {_eq: false}}}
-    ) { position book { id title release_date } }
+    ) { position book { id title release_date slug } }
   }
 }"""
 
@@ -106,7 +107,7 @@ class Hardcover:
         return [d for d in docs if isinstance(d, dict) and str(d.get("id", "")).isdecimal()]
 
     def series_books(self, series_id):
-        """(series name, numbered books) for one series, or None if unknown."""
+        """{name, slug, author, books} for one series, or None if unknown."""
         rows = self.query(SERIES_BOOKS, {"id": series_id}).get("series")
         if not rows:
             return None
@@ -122,5 +123,22 @@ class Hardcover:
                 position=float(row["position"]),
                 # Only the date part: a time suffix would sort after "today".
                 release_date=(book.get("release_date") or "")[:10],
+                slug=book.get("slug") or "",
             ))
-        return rows[0].get("name") or "", books
+        series = rows[0]
+        return {
+            "name": series.get("name") or "",
+            "slug": series.get("slug") or "",
+            "author": ((series.get("author") or {}).get("name") or ""),
+            "books": books,
+        }
+
+
+def book_url(slug):
+    """Hardcover page for a book, or "" without a slug."""
+    return f"{SITE}/books/{slug}" if slug else ""
+
+
+def series_url(slug):
+    """Hardcover page for a series, or "" without a slug."""
+    return f"{SITE}/series/{slug}" if slug else ""

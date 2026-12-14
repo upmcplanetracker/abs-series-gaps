@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -16,9 +17,10 @@ from abs_series_gaps.match import find_missing, owned_positions, resolve
 from abs_series_gaps.models import CatalogBook, OwnedBook, Series
 from abs_series_gaps.run import run
 from abs_series_gaps.store import Store
+from abs_series_gaps.text import clean_series_name, series_key
 
 CATALOG = [
-    {"position": p, "book": {"id": i, "title": t, "release_date": d}}
+    {"position": p, "book": {"id": i, "title": t, "release_date": d, "slug": f"b{i}"}}
     for p, i, t, d in [
         (0, 9, "Prequel", "2000-01-01"), (1, 10, "One", "2001-01-01"),
         (1.5, 15, "Novella", "2001-06-01"), (2, 20, "Two", "2002-01-01"),
@@ -33,7 +35,8 @@ def fake_post(url, token, body):
         series = {"id": 7, "name": "The Saga of Tests", "canonical_id": None}
         return {"data": {"editions": [{"book": {"id": 10, "book_series": [{"series": series}]}}]}}
     if "query SeriesBooks" in query:
-        return {"data": {"series": [{"id": 7, "name": "Saga of Tests", "book_series": CATALOG}]}}
+        return {"data": {"series": [{"id": 7, "name": "Saga of Tests", "slug": "saga-of-tests",
+                                     "author": {"name": "A. Writer"}, "book_series": CATALOG}]}}
     if "query SeriesByName" in query:
         return {"data": {"series": []}}
     return {"data": {"search": {"results": {"hits": []}}}}
@@ -63,7 +66,7 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(owned_positions(series), {1.0, 2.0, 3.0})
 
     def test_missing_filters(self):
-        catalog = client().series_books(7)[1]
+        catalog = client().series_books(7)["books"]
         released, upcoming = find_missing(owned(), catalog, frozenset(), "2026-01-01")
         self.assertEqual([b.position for b in released], [2, 3])
         self.assertEqual([b.position for b in upcoming], [4])
@@ -107,7 +110,10 @@ class RunTests(unittest.TestCase):
 
     def test_report_and_cache(self):
         lines, requests = self.once(owned(asin="B000000001"))
-        self.assertIn("[GAP]   Saga of Tests: #2 Two [20]", lines)
+        self.assertIn("== Saga of Tests · A. Writer", lines)
+        self.assertIn("   Hardcover: Saga of Tests  https://hardcover.app/series/saga-of-tests", lines)
+        self.assertIn("   [MISSING] #2 Two (2002-01-01) [20]  https://hardcover.app/books/b20", lines)
+        self.assertIn("   [SOON]    #4 Four (2999-01-01) [40]  https://hardcover.app/books/b40", lines)
         self.assertEqual(requests, 2)
         self.assertEqual(self.once(owned(asin="B000000001"))[1], 0)
 
@@ -135,8 +141,9 @@ class RunTests(unittest.TestCase):
                      "2026-01-01", lines.append)
         store.close()
         self.assertEqual(failed, 0)  # garbage parses to an empty catalog: reported, not fatal
-        self.assertTrue(any(line.startswith("[CHECK] Bad") for line in lines))
-        self.assertIn("[GAP]   Saga of Tests: #2 Two [20]", lines)
+        self.assertIn("== Bad · A. Writer", lines)
+        self.assertIn("   [CHECK]   not found on Hardcover", lines)
+        self.assertTrue(any(line.startswith("   [MISSING] #2 Two") for line in lines))
 
     def test_unexpected_exception_is_a_series_error(self):
         store = Store(Path(self.tmp.name) / "cache.db", 7)
@@ -147,7 +154,9 @@ class RunTests(unittest.TestCase):
             failed = run([owned("A"), owned("B")], conf, client(), store, "2026-01-01", lines.append)
         store.close()
         self.assertEqual(failed, 1)
-        self.assertTrue(lines[0].startswith("[ERROR] A: unexpected data (KeyError"))
+        self.assertIn("== A · A. Writer", lines)
+        self.assertTrue(any(line.startswith("   [ERROR]   lookup failed: unexpected data (KeyError")
+                            for line in lines))
 
     def test_failures_in_a_row_stop_the_run(self):
         def down(*args):
@@ -322,7 +331,7 @@ class HardcoverTests(unittest.TestCase):
             return {"data": {"search": {"results": {"hits": [{"document": {"id": "x"}},
                                                              {"document": {"id": "12"}}]}}}}
         hc = client(post)
-        name, books = hc.series_books(7)
+        books = hc.series_books(7)["books"]
         self.assertEqual([(b.id, b.release_date) for b in books], [(3, "2001-01-01")])
         self.assertEqual([d["id"] for d in hc.search_series("S")], ["12"])
         with self.assertRaises(http.ApiError):
@@ -371,6 +380,111 @@ class StoreTests(unittest.TestCase):
         store.close()
         self.assertIsNotNone(Store.last_run(self.path))
         self.assertIsNone(Store.last_run(Path(self.tmp.name) / "missing.db"))
+
+
+class ReadableReportTests(unittest.TestCase):
+    """Cases taken from a real first run (Dec 2026)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def once(self, series_list, post=fake_post, **cfg):
+        conf = settings(CONFIG_DIR=self.tmp.name, **cfg)
+        store = Store(Path(self.tmp.name) / "cache.db", conf.cache_days)
+        lines = []
+        try:
+            run(series_list, conf, client(post), store, "2026-01-01", lines.append)
+        except BaseException:
+            store.close()
+            raise
+        store.finish()
+        return lines
+
+    def test_folder_style_names_are_cleaned(self):
+        cases = [
+            ("William Gibson-Sprawl[1-3]", "William Gibson", "Sprawl"),
+            ("William Gibson-Bridge Trilogy[1-3]", "William Gibson", "Bridge Trilogy"),
+            ("Robert A. Heinlein-Juveniles-#6-The Rolling Stones", "Robert A. Heinlein", "Juveniles"),
+            ("Robert A. Heinlein-Lazarus Long-#2-Time Enough for Love", "Robert A. Heinlein", "Lazarus Long"),
+            ("Lazarus Long[1-5]", "Robert A. Heinlein", "Lazarus Long"),
+            ("Ben H. Winters - Golden State", "Ben H. Winters", "Golden State"),
+            ("Harry Potter (Full-Cast Editions)", "J.K. Rowling", "Harry Potter"),
+            ("Spider-Man", "Stan Lee", "Spider-Man"),
+            ("Saga (Core)", "A", "Saga (Core)"),
+        ]
+        for raw, author, expected in cases:
+            with self.subTest(raw):
+                self.assertEqual(clean_series_name(raw, author), expected)
+        self.assertEqual(series_key("Sprawl Trilogy Series"), "sprawl")
+        self.assertEqual(series_key("The Dune Sequence"), "dune")
+
+    def test_abs_names_merge_and_show(self):
+        def get(url, token):
+            if url.endswith("/api/libraries"):
+                return {"libraries": [{"id": "a", "name": "Audio", "mediaType": "book"}]}
+            def item(i, name, n, title):
+                return {"id": i, "media": {"metadata": {"title": title, "seriesName": f"{name} #{n}",
+                                                        "authorName": "Robert A. Heinlein"}}}
+            a, b = "Lazarus Long[1-5]", "Robert A. Heinlein-Lazarus Long-#2-Time Enough for Love"
+            return {"total": 2, "results": [
+                {"id": "s1", "name": a, "books": [item("i1", a, 1, "Methuselah's Children")]},
+                {"id": "s2", "name": b, "books": [item("i2", b, 2, "Time Enough for Love")]}]}
+        series = abs_source.fetch_series("http://abs", "k", get=get)
+        self.assertEqual([s.name for s in series], ["Lazarus Long"])
+        self.assertEqual([b.sequence for b in series[0].books], ["1", "2"])
+        self.assertEqual(len(series[0].abs_names), 2)
+        lines = self.once(series)
+        self.assertIn("== Lazarus Long · Robert A. Heinlein", lines)
+        self.assertTrue(any(line.startswith("   in ABS as: Lazarus Long[1-5]; Robert A.") for line in lines))
+        self.assertIn("   have: #1 Methuselah's Children, #2 Time Enough for Love", lines)
+
+    def test_trilogy_suffix_matches_confidently(self):
+        def post(url, token, body):
+            if "query Editions" in body["query"]:
+                found = [{"series": {"id": 7, "name": "Sprawl", "canonical_id": None}},
+                         {"series": {"id": 81771, "name": "William", "canonical_id": None}}]
+                return {"data": {"editions": [{"book": {"id": 10, "book_series": found}}]}}
+            return fake_post(url, token, body)
+        lines = self.once([owned("Sprawl Trilogy Series", asin="B000000001")], post)
+        self.assertTrue(any("[MISSING] #2 Two" in line for line in lines))
+
+    def test_unsure_match_says_what_to_pin(self):
+        lines = self.once([owned("Different", asin="B000000001")])
+        self.assertIn('   [CHECK]   unsure match: Hardcover "Saga of Tests" by A. Writer'
+                      "  https://hardcover.app/series/saga-of-tests", lines)
+        self.assertIn("             if right, add to PINS: Different=7", lines)
+        self.assertIn("Different=7", "".join(lines))
+
+    def test_pin_and_ignore_accept_abs_name(self):
+        series = owned("Different")
+        series.abs_names.add("Author-Different[1-2]")
+        lines = self.once([series], PINS="Author-Different[1-2]=7")
+        self.assertTrue(any(line.startswith("   [MISSING]") for line in lines))
+        lines = self.once([series], IGNORE_SERIES="Author-Different[1-2]")
+        self.assertTrue(lines[-1].startswith("Summary: 0 series"))
+
+    def test_owning_the_collection_is_a_check_not_missing(self):
+        series = Series("Saga of Tests", [OwnedBook("Saga of Tests", "", author="A. Writer", asin="B000000001")])
+        lines = self.once([series])
+        self.assertFalse(any(line.startswith("   [MISSING]") for line in lines))
+        self.assertTrue(any('you have "Saga of Tests" itself' in line for line in lines))
+
+    def test_title_equal_to_series_name_counts_as_owned(self):
+        series = Series("Saga", [OwnedBook("Saga", "")])
+        catalog = [CatalogBook(1, "Saga", 1, "2000-01-01"), CatalogBook(2, "Saga Two", 2, "2001-01-01")]
+        released, _ = find_missing(series, catalog, frozenset(), "2026-01-01")
+        self.assertEqual([b.id for b in released], [2])
+
+    def test_new_marker_after_first_run(self):
+        self.once([owned("Saga of Tests", asin="B000000001")], CACHE_DAYS="0")
+        self.once([Series("Other", [])], CACHE_DAYS="0")
+        lines = self.once([owned("Saga of Tests", asin="B000000001")], CACHE_DAYS="0")
+        self.assertFalse(any("NEW  http" in line for line in lines))
+        extra = {"position": 6, "book": {"id": 60, "title": "Six", "release_date": "2005-01-01", "slug": "b60"}}
+        with mock.patch.object(sys.modules[__name__], "CATALOG", CATALOG + [extra]):
+            lines = self.once([owned("Saga of Tests", asin="B000000001")], CACHE_DAYS="0")
+        self.assertIn("   [MISSING] #6 Six (2005-01-01) [60]  NEW  https://hardcover.app/books/b60", lines)
 
 
 class RunOnceTests(unittest.TestCase):
@@ -424,12 +538,31 @@ class RunOnceTests(unittest.TestCase):
     def test_database_errors_abort_instead_of_crashing(self):
         with mock.patch.object(Store, "finish", side_effect=sqlite3.OperationalError("disk full")):
             self.assertEqual(self.go(), 1)
-        self.assertTrue((self.dir / "report.txt").exists())  # report first, [NEW] retried next run
+        self.assertTrue((self.dir / "report.txt").exists())  # report first, NEW retried next run
 
     def test_unexpected_error_does_not_escape(self):
         with mock.patch.object(cli, "run", side_effect=RuntimeError("boom")), \
                 mock.patch("traceback.print_exc"):
             self.assertEqual(self.go(), 1)
+
+    def test_fresh_deletes_database_then_runs(self):
+        self.assertEqual(self.go(), 0)
+        (self.dir / "cache.db-journal").write_text("x")
+        with mock.patch.object(cli, "Hardcover", lambda token: client()):
+            self.assertEqual(cli.run_once(fresh=True), 0)
+        self.assertFalse((self.dir / "cache.db-journal").exists())
+        db = sqlite3.connect(self.dir / "cache.db")
+        self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
+        db.close()
+
+    def test_fresh_waits_for_nothing_while_service_runs(self):
+        self.assertEqual(self.go(), 0)
+        held = cli._lock(self.dir)
+        try:
+            self.assertEqual(cli.run_once(fresh=True), 1)
+            self.assertTrue((self.dir / "cache.db").exists())  # not deleted under a running service
+        finally:
+            held.close()
 
     def test_unopenable_cache_is_configuration_error(self):
         (self.dir / "cache.db").mkdir()
@@ -476,6 +609,16 @@ class ScheduleTests(unittest.TestCase):
 
     def test_stamp_has_date_time_and_zone(self):
         self.assertRegex(cli.stamp(), r"^\d{4}-\d\d-\d\d \d\d:\d\d \S+$")
+
+    def test_flags_run_once_even_in_loop_mode(self):
+        waits = []
+        with mock.patch.object(cli, "run_once", return_value=0) as once, mock.patch("builtins.print"):
+            self.assertEqual(cli.main({"RUN_INTERVAL_HOURS": "24", "CONFIG_DIR": self.tmp.name},
+                                      waits.append, argv=["--fresh"]), 0)
+        once.assert_called_once_with(fresh=True)
+        self.assertEqual(waits, [])
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({}, argv=["--bogus"]), 2)
 
     def test_bad_interval(self):
         for bad in ("1h", "²", "9999999999"):

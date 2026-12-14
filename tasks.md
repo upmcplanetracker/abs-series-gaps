@@ -6,5 +6,6 @@
 - [x] Boundary audit fixes 1-21 (see plan.md) with tests
 - [x] CI/image: test-gated publish, shared build cache, semver tags, precompiled bytecode, Dependabot cooldown
 - [x] Docs match behavior (restart schedule, run lock, abort rules, exit codes)
-- [ ] Verify against live ABS
+- [x] Verify against live ABS (first run Dec 2026)
+- [x] Readable report: blocks, [MISSING], links, name cleaning, collection check
 - [ ] Run against real Hardcover token and ~20 known series (owner)
