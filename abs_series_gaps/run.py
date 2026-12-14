@@ -142,8 +142,9 @@ def _where_label(where, show_formats, show_sources):
 def _have(series, show_formats=False, show_sources=False):
     """ "have: #1 Title, #2 Title, … (+N more)" in series order.
 
-    When the run mixes formats or sources, each title says what you have and
-    where: "(audio+ebook)", or with both sources "(ABS audio + Calibre ebook)".
+    When the run mixes formats or sources, the line says what you have and where:
+    once as "have (ABS audio): ..." when every title is the same, otherwise after
+    each title, e.g. "(audio+ebook)" or "(ABS audio + Calibre ebook)".
     """
     def order(book):
         try:
@@ -160,14 +161,17 @@ def _have(series, show_formats=False, show_sources=False):
         for kind in book.formats or {""}:
             per_kind[(book.source, kind)] = per_kind.get((book.source, kind), 0) + 1
         wheres.setdefault(label, {}).setdefault(book.source, set()).update(book.formats)
+    tags = {label: _where_label(wheres[label], show_formats, show_sources) for label in counts}
+    # Every title the same kind: say it once, "have (ABS audio): ...", not after each title.
+    shared = next(iter(tags.values())) if len(set(tags.values())) == 1 else ""
     labels = []
     for label, per_kind in counts.items():
         n = max(per_kind.values())
-        tag = _where_label(wheres[label], show_formats, show_sources)
+        tag = "" if shared else tags[label]
         labels.append(f"{label}{tag} ×{n}" if n > 1 else f"{label}{tag}")
     shown = labels[:SHOWN_TITLES]
     more = f" (+{len(labels) - SHOWN_TITLES} more)" if len(labels) > SHOWN_TITLES else ""
-    return f"   have: {', '.join(shown)}{more}" if shown else "   have: nothing listed"
+    return f"   have{shared}: {', '.join(shown)}{more}" if shown else "   have: nothing listed"
 
 
 def _split_book(series):

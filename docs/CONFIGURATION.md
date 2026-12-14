@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.1 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.2 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -113,7 +113,7 @@ Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes 
 
 Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time, and while it waits it logs a line every hour (`Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`) so the log shows the container is still alive. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the library's own name for it if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
 
-When the library holds both audiobooks and ebooks, each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. When both Audiobookshelf and Calibre are read, it also says where each copy is: `#2 Idoru (ABS audio + Calibre ebook)`. A book you own in either format or source is never `[MISSING]`. With one format and one source, the tags are left out.
+When the library holds both audiobooks and ebooks, or both Audiobookshelf and Calibre are read, the `have:` line says what you have and where. If every title in the series is the same kind it says so once: `have (ABS audio): #1 ..., #2 ...`. Otherwise each title is tagged: `#1 Virtual Light (Calibre ebook), #2 Idoru (ABS audio + Calibre ebook)`. A book you own in either format or source is never `[MISSING]`. With one format and one source, the tags are left out.
 
 | Tag | Meaning |
 |---|---|

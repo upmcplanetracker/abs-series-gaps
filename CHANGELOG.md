@@ -2,6 +2,10 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.4.2
+
+- `have:` lines tag the source and format once when every title in the series is the same kind (`have (ABS audio): ...`) instead of after each title; mixed series still tag each title.
+
 ## 0.4.1
 
 - A Calibre library with no `metadata.db` (wrong mount or path) is skipped with a warning instead of stopping the service, as long as Audiobookshelf or another library is left. Calibre only with nothing found is still a configuration error.
