@@ -1292,11 +1292,17 @@ class CalibreTests(unittest.TestCase):
         bridge = next(s for s in series if s.name == "Bridge Trilogy")
         self.assertEqual(bridge.raw_names, {"Bridge Trilogy", "Bridge"})
         have = _have(bridge, True)
-        self.assertEqual(have, "   have: #1 Virtual Light (audio+ebook), #2 Idoru (audio+ebook)")
+        self.assertEqual(have, "   have (audio+ebook): #1 Virtual Light, #2 Idoru")
         self.assertEqual(_have(bridge, False), "   have: #1 Virtual Light, #2 Idoru")
         self.assertEqual(_have(bridge, True, True),
                          "   have: #1 Virtual Light (Calibre audio+ebook), #2 Idoru (ABS audio + Calibre ebook)")
         self.assertEqual(_have(bridge, False, True), "   have: #1 Virtual Light (Calibre), #2 Idoru (ABS + Calibre)")
+        # One kind for the whole series: tagged once, parts still counted.
+        same = Series("Saga", [OwnedBook("One", "1", formats=frozenset({"audio"}), source="ABS"),
+                               OwnedBook("Two", "2", formats=frozenset({"audio"}), source="ABS"),
+                               OwnedBook("Two", "2", formats=frozenset({"audio"}), source="ABS")])
+        self.assertEqual(_have(same, True, True), "   have (ABS audio): #1 One, #2 Two ×2")
+        self.assertEqual(_have(same, False, False), "   have: #1 One, #2 Two ×2")
 
     def test_sources_are_recorded_per_run(self):
         path = self.dir / "cache.db"
