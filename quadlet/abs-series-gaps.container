@@ -8,8 +8,8 @@ Pull=newer
 # Same network as Audiobookshelf; the URL host is its container name.
 Network=audiobookshelf.network
 Environment=ABS_URL=http://audiobookshelf
-# Repeat every N minutes (1440 = daily).
-Environment=RUN_INTERVAL_MINUTES=1440
+# Repeat every N hours (24 = daily, 168 = weekly).
+Environment=RUN_INTERVAL_HOURS=24
 Environment=TZ=America/New_York
 Secret=abs_api_key,type=env,target=ABS_API_KEY
 Secret=hardcover_token,type=env,target=HARDCOVER_TOKEN

@@ -25,14 +25,16 @@ Check `Network=` and `ABS_URL=` in the `.container` file against your Audiobooks
 
 ## Schedule
 
-| `RUN_INTERVAL_MINUTES` | Behavior |
+| `RUN_INTERVAL_HOURS` | Behavior |
 |---|---|
 | unset or `0` | Run once and exit |
-| `N` | Run at start, then `N` minutes after each run ends |
+| `24` | Daily (default in the unit file) |
+| `168` | Weekly |
+| `N` | Run at start, then `N` hours after each run ends |
 
 Restarting the service runs a check immediately. Hardcover results are cached for `cache_days`, so frequent runs see ABS changes quickly but new releases only after the cache expires.
 
-For one-shot use, remove the `RUN_INTERVAL_MINUTES` line and the `[Install]` section, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
+For one-shot use, remove the `RUN_INTERVAL_HOURS` line and the `[Install]` section, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
 
 ## Environment
 
@@ -41,7 +43,7 @@ For one-shot use, remove the `RUN_INTERVAL_MINUTES` line and the `[Install]` sec
 | `ABS_URL` | Audiobookshelf base URL |
 | `ABS_API_KEY` or `ABS_API_KEY_FILE` | ABS API key |
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | Hardcover API key |
-| `RUN_INTERVAL_MINUTES` | See Schedule |
+| `RUN_INTERVAL_HOURS` | See Schedule |
 | `TZ` | Time zone for report times and release dates |
 | `CONFIG_DIR` | Default `/config`; holds `config.toml`, `cache.db`, `report.txt` |
 

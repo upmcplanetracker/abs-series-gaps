@@ -164,14 +164,14 @@ class ScheduleTests(unittest.TestCase):
     def go(self, interval, statuses):
         waits = []
         with mock.patch.object(cli, "run_once", side_effect=statuses), mock.patch("builtins.print"):
-            status = cli.main({"RUN_INTERVAL_MINUTES": interval}, waits.append)
+            status = cli.main({"RUN_INTERVAL_HOURS": interval}, waits.append)
         return status, waits
 
     def test_one_shot(self):
         self.assertEqual(self.go("", [1]), (1, []))
 
     def test_loop_survives_failed_run(self):
-        self.assertEqual(self.go("5", [1, 0, 2]), (2, [300, 300]))
+        self.assertEqual(self.go("5", [1, 0, 2]), (2, [18000, 18000]))
 
     def test_bad_interval(self):
         self.assertEqual(self.go("1h", []), (2, []))

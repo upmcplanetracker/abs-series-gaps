@@ -1,4 +1,4 @@
-"""Command-line entry point: run once, or repeat every RUN_INTERVAL_MINUTES."""
+"""Command-line entry point: run once, or repeat every RUN_INTERVAL_HOURS."""
 
 import datetime
 import os
@@ -53,17 +53,17 @@ def main(env=os.environ, sleep=time.sleep):
     In loop mode an incomplete run is retried at the next interval; a
     configuration error still exits so that it gets noticed.
     """
-    raw = env.get("RUN_INTERVAL_MINUTES", "").strip()
+    raw = env.get("RUN_INTERVAL_HOURS", "").strip()
     if raw and not raw.isdigit():
-        print("configuration error: RUN_INTERVAL_MINUTES must be a whole number", file=sys.stderr)
+        print("configuration error: RUN_INTERVAL_HOURS must be a whole number", file=sys.stderr)
         return 2
-    minutes = int(raw or 0)
+    hours = int(raw or 0)
     while True:
         status = run_once()
-        if not minutes or status == 2:
+        if not hours or status == 2:
             return status
-        print(f"Next run in {minutes} minutes", flush=True)
-        sleep(minutes * 60)
+        print(f"Next run in {hours} hours", flush=True)
+        sleep(hours * 3600)
 
 
 if __name__ == "__main__":
