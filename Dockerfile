@@ -1,7 +1,11 @@
+# syntax=docker/dockerfile:1
 FROM docker.io/library/python:3.15-slim
 WORKDIR /app
-COPY abs_series_gaps/ abs_series_gaps/
+# User first: this layer never changes, so code edits rebuild only the layers below.
 RUN useradd --uid 1000 --user-group --no-create-home app && install -d -o 1000 -g 1000 /config
+COPY abs_series_gaps/ abs_series_gaps/
+# The root filesystem is read-only at run time, so compile now instead of on every start.
+RUN python -m compileall -q --invalidation-mode unchecked-hash abs_series_gaps
 USER 1000:1000
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
 ENTRYPOINT ["python", "-m", "abs_series_gaps"]

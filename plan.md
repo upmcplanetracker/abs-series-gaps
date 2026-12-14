@@ -1,4 +1,4 @@
-# Plan: abs-series-gaps v1
+# Plan: abs-series-gaps
 
 One-shot CLI: list books missing from series partly owned in Audiobookshelf.
 
@@ -15,6 +15,42 @@ ABS series (merged by name across libraries) -> resolve Hardcover series
 - Low confidence is reported as CHECK, never as GAP.
 - Hidden by default: compilations, unnumbered, position 0, fractional, unreleased.
 - Stay under Hardcover free limits (60/min, 5,000/day).
+- A run that cannot be trusted (aborted, or every lookup failed) keeps the old report.txt and records nothing.
+
+## Boundary audit (Dec 2026)
+
+Effect: **loss** = silent data loss or wrong report, **crash** = traceback/loop dies, **dup** = repeated work.
+
+| # | Boundary | Input / event | Before | Effect | Fix |
+|---|---|---|---|---|---|
+| 1 | ABS API | Series list has no `ORDER BY` without `sort`; LIMIT/OFFSET pages shift | Series skipped or repeated | loss | `sort=addedAt`, dedupe by series and item ID, warn if count != `total` |
+| 2 | ABS API | Response without `total` | Stopped after page 1 | loss | Page until a short or empty page |
+| 3 | ABS API | JSON of wrong shape (proxy, error object), `media: null` | `KeyError`/`AttributeError` escapes | crash | Shape checks raise `ApiError` |
+| 4 | HTTP | Reset/`IncompleteRead`/TLS error while reading body | Not retried; `IncompleteRead` uncaught | crash / whole run aborted | Retry all `OSError`, `HTTPException`, decode errors |
+| 5 | HTTP | Error body unreadable | Exception from error handler | crash | Guarded read |
+| 6 | Hardcover | Expired/invalid key returns HTTP 200 + `invalid-jwt`/`access-denied` | Every series `[ERROR]`, report.txt overwritten, run recorded | loss | Mapped to 401, aborts run |
+| 7 | Hardcover | Schema change / outage: every lookup fails | Same as 6, burns quota | loss + dup | Abort after 5 failures in a row, or when all failed |
+| 8 | Hardcover | Malformed row (`book: null`, non-numeric search id, odd `results`) | `TypeError`/`ValueError` aborts the run at the same uncached series on every retry | crash loop / dup | Defensive parsing; per-series catch of data errors |
+| 9 | Hardcover | Series with >100 matching editions | Truncated silently | loss | Identifiers sent in batches of 50 |
+| 10 | Hardcover | `release_date` with time part | Treated as upcoming on release day | loss | First 10 chars only |
+| 11 | SQLite | Unwritable dir, locked, disk full (`sqlite3.Error` is not `OSError`) | Uncaught | crash | Caught: config error at open, abort during run |
+| 12 | SQLite | Corrupt `cache.db` | Crash on every start | crash loop | Moved to `cache.db.corrupt-*`, recreated |
+| 13 | SQLite | Cached value from an older version / undecodable | `TypeError` uncaught | crash | Cache versioned; bad entries refetched |
+| 14 | Clock | Wall clock jumped back after a cache write | Entries "fresh" until clock catches up | loss (stale) | Future timestamps count as stale |
+| 15 | Container restart | Restart, image update, reboot | Full run every start | dup | Loop waits for the remainder of the interval since the last finished run |
+| 16 | Concurrency | One-shot `run --rm` while the service runs | Two runs, double Hardcover rate -> 429 abort | dup + abort | `flock` on `CONFIG_DIR/.lock`; second run skips |
+| 17 | File I/O | Power loss right after `report.txt` replace | Possible empty report | loss | `fsync` file and directory |
+| 18 | File I/O | Non-UTF-8 locale | `UnicodeEncodeError` on every run | crash / abort | UTF-8 report, `backslashreplace` stdio |
+| 19 | Env | `ABS_URL` without scheme | Retried each interval as a run error | dup | Config error (exit 2) |
+| 20 | Env | `RUN_INTERVAL_HOURS` huge or Unicode digit (`²`) | `OverflowError`/`ValueError` | crash | Decimal only, max 8760 |
+| 21 | Compose | `RUN_INTERVAL_HOURS=0` with `up -d` + restart policy | Container reruns forever | dup | Documented: 0 only with `run --rm` |
+
+Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps held until the end, old report kept).
+
+## CI / image
+- Publish: unit tests gate the image; smoke builds share the GHA cache with the multi-arch push so QEMU only runs on a cache miss; prerelease tags no longer move `latest`; semver major/minor tags.
+- Dockerfile: bytecode precompiled (root filesystem is read-only, so it was recompiled every start).
+- Dependabot: 7-day cooldown, grouped, `chore` prefix.
 
 ## Risks
 - Catalog errors and alternate editions cause false gaps.

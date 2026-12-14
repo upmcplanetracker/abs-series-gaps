@@ -3,31 +3,85 @@
 import json
 import sqlite3
 import time
+from pathlib import Path
+
+# Bump when the shape of cached lookups changes; older entries are then dropped.
+CACHE_VERSION = 2
+# Cached values that fail to decode are treated as missing and fetched again.
+DECODE_ERRORS = (ValueError, KeyError, TypeError)
 
 
 class Store:
     """Key/value cache with expiry, plus the set of gaps already seen."""
 
     def __init__(self, path, max_age_days, clock=time.time):
-        self._db = sqlite3.connect(path)
+        # Waits for a lock instead of failing at once; the run lock makes this rare.
+        self._db = sqlite3.connect(path, timeout=30)
         self._max_age, self._clock = max_age_days * 86400, clock
-        self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at REAL, value TEXT)")
-        self._db.execute("CREATE TABLE IF NOT EXISTS gaps (book_id INTEGER PRIMARY KEY)")
-        self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
-        self.first_run = self._db.execute("SELECT 1 FROM runs").fetchone() is None
+        try:
+            self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at REAL, value TEXT)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS gaps (book_id INTEGER PRIMARY KEY)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
+            if self._db.execute("PRAGMA user_version").fetchone()[0] != CACHE_VERSION:
+                with self._db:
+                    self._db.execute("DELETE FROM cache")
+                self._db.execute(f"PRAGMA user_version = {CACHE_VERSION}")
+            self.first_run = self._db.execute("SELECT 1 FROM runs").fetchone() is None
+        except sqlite3.Error:
+            self._db.close()
+            raise
         self._new = []
 
-    def cached(self, key, produce):
-        """Return the fresh cached value for `key`, else produce and store it."""
+    @classmethod
+    def open(cls, path, max_age_days, warn=print):
+        """Open `path`, moving a corrupt database aside so the run can go on.
+
+        Only the cache and the seen-gaps list are lost, and both rebuild.
+        """
+        try:
+            return cls(path, max_age_days)
+        except sqlite3.DatabaseError as err:
+            # OperationalError covers locked, read-only and unopenable files: not corruption.
+            if isinstance(err, sqlite3.OperationalError) or not Path(path).exists():
+                raise
+            aside = Path(f"{path}.corrupt-{int(time.time())}")
+            Path(path).replace(aside)
+            warn(f"warning: {path} is unreadable ({err}); moved to {aside.name}, starting fresh")
+            return cls(path, max_age_days)
+
+    @staticmethod
+    def last_run(path):
+        """When the last complete run finished (epoch seconds), or None.
+
+        Read-only and best effort: any problem just means "unknown".
+        """
+        if not Path(path).exists():
+            return None
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            try:
+                return db.execute("SELECT MAX(at) FROM runs").fetchone()[0]
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return None
+
+    def _fresh(self, at):
+        # A timestamp in the future means the clock went back: do not trust it.
+        return 0 <= self._clock() - at < self._max_age
+
+    def cached(self, key, produce, decode=lambda value: value):
+        """Return decode(fresh cached value for `key`), else produce, store and decode it."""
         row = self._db.execute("SELECT at, value FROM cache WHERE key = ?", (key,)).fetchone()
-        if row and self._clock() - row[0] < self._max_age:
-            return json.loads(row[1])
-        value = produce()
+        if row and self._fresh(row[0]):
+            try:
+                return decode(json.loads(row[1]))
+            except DECODE_ERRORS:
+                pass  # Unreadable entry: fetch it again.
+        text = json.dumps(produce())
         with self._db:
-            self._db.execute(
-                "REPLACE INTO cache VALUES (?, ?, ?)", (key, self._clock(), json.dumps(value))
-            )
-        return value
+            self._db.execute("REPLACE INTO cache VALUES (?, ?, ?)", (key, self._clock(), text))
+        return decode(json.loads(text))
 
     def mark_gap(self, book_id):
         """Record a gap; True if it was not seen on an earlier run."""

@@ -8,6 +8,14 @@ from .match import Match, find_missing, resolve
 from .models import CatalogBook
 from .text import normalize
 
+# Errors that are about the credentials or quota, not the series: stop the run.
+FATAL_STATUS = (401, 403, 429)
+# This many failed lookups in a row means the service is down or has changed:
+# stop instead of spending quota on every remaining series.
+MAX_FAILURES_IN_A_ROW = 5
+# Bad data for one series must not abort the run, or every retry stops there.
+DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
+
 
 def _label(book):
     return f"#{book.position:g} {book.title} [{book.id}]"
@@ -32,16 +40,24 @@ def _lookup(series, config, client, store):
             "books": [dataclasses.asdict(b) for b in books],
         }
 
-    data = store.cached(key, produce)
-    if data is None:
-        return None, None, []
-    match = Match(data["id"], data["confident"], data["how"], frozenset(data["owned_ids"]))
-    return match, data["name"], [CatalogBook(**b) for b in data["books"]]
+    def decode(data):
+        """Cached dict -> (Match, name, catalog); raises on an unexpected shape."""
+        if data is None:
+            return None, None, []
+        match = Match(data["id"], data["confident"], data["how"], frozenset(data["owned_ids"]))
+        return match, data["name"], [CatalogBook(**b) for b in data["books"]]
+
+    return store.cached(key, produce, decode)
 
 
 def run(series_list, config, client, store, today, emit):
-    """Check every series and emit results. Returns the number of failed series."""
-    checked = with_gaps = review = failed = 0
+    """Check every series and emit results. Returns the number of failed series.
+
+    Raises ApiError when the run cannot be trusted: bad credentials, exhausted
+    quota, too many failures in a row, or no lookup succeeding at all. The
+    caller then keeps the previous report and records nothing.
+    """
+    checked = with_gaps = review = failed = in_a_row = 0
     for series in series_list:
         if normalize(series.name) in config.ignore_series:
             continue
@@ -49,12 +65,21 @@ def run(series_list, config, client, store, today, emit):
         try:
             match, name, catalog = _lookup(series, config, client, store)
         except ApiError as err:
-            # Bad credentials or exhausted quota will fail every series: stop now.
-            if err.status in (401, 403, 429):
+            if err.status in FATAL_STATUS:
                 raise
+            problem = str(err)
+        except DATA_ERRORS as err:
+            problem = f"unexpected data ({type(err).__name__}: {err})"
+        else:
+            problem = None
+        if problem:
             failed += 1
-            emit(f"[ERROR] {series.name}: {err}")
+            in_a_row += 1
+            emit(f"[ERROR] {series.name}: {problem}")
+            if in_a_row >= MAX_FAILURES_IN_A_ROW:
+                raise ApiError(f"stopping: {in_a_row} lookups in a row failed")
             continue
+        in_a_row = 0
 
         if match is None or not catalog:
             review += 1
@@ -83,4 +108,6 @@ def run(series_list, config, client, store, today, emit):
         f"Summary: {checked} series, {with_gaps} with gaps, {review} need review, "
         f"{failed} failed, {client.requests} Hardcover requests"
     )
+    if checked and failed == checked:
+        raise ApiError("every lookup failed")
     return failed

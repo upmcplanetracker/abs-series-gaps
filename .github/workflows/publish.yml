@@ -4,24 +4,55 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  # Builds and starts the image on both architectures before anything is pushed.
-  smoke:
+  test:
     # Only a newly created tag builds; moving an existing tag does not.
     if: github.event.created
+    uses: ./.github/workflows/test.yml
+
+  # Builds and starts the image natively on both architectures before anything is pushed.
+  # The layers go to the GitHub Actions cache, so the push job below reuses them and
+  # QEMU only runs if the cache missed.
+  smoke:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -t abs-series-gaps .
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: abs-series-gaps
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
       - name: Starts and reports missing configuration
         run: |
           status=0
           docker run --rm --read-only abs-series-gaps || status=$?
           test "$status" -eq 2
+      - name: Unreachable Audiobookshelf is an incomplete run, not a crash
+        run: |
+          status=0
+          docker run --rm --read-only -v smoke:/config -e ABS_URL=http://127.0.0.1:9 \
+            -e ABS_API_KEY=x -e HARDCOVER_TOKEN=x abs-series-gaps 2>err.log || status=$?
+          cat err.log
+          test "$status" -eq 1 && ! grep -q Traceback err.log
       - name: Runs as 1000:1000 and can write /config
         run: >
           docker run --rm --read-only -v data:/config --entrypoint sh abs-series-gaps
@@ -34,11 +65,14 @@ jobs:
   image:
     needs: smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -48,10 +82,16 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
+          # latest=auto: a prerelease tag such as v1.2.0-rc1 does not move :latest.
+          flavor: latest=auto
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+      # Fallback only: with a warm cache nothing is executed under emulation.
       - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
@@ -60,3 +100,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: |
+            type=gha,scope=linux/amd64
+            type=gha,scope=linux/arm64

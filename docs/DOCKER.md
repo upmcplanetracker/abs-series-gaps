@@ -13,11 +13,13 @@ docker compose logs -f
 
 | Task | Command |
 |---|---|
-| One-shot | `docker compose run --rm -e RUN_INTERVAL_HOURS=0 abs-series-gaps` |
-| Apply `.env` changes | `docker compose up -d` |
+| Run now (one-shot) | `docker compose run --rm -e RUN_INTERVAL_HOURS=0 abs-series-gaps` |
+| Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run; run now to see it at once) |
 | Update | `docker compose pull && docker compose up -d` |
 | Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` |
 | Stop | `docker compose down` (`-v` also deletes the cache) |
+
+A one-shot run is skipped if the service is in the middle of a run. Keep `RUN_INTERVAL_HOURS` above `0` in `.env`: with `0`, `up -d` restarts the finished container endlessly.
 
 ## docker run (one-shot)
 

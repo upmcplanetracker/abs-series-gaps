@@ -1,5 +1,6 @@
 """Minimal JSON-over-HTTP helper built on the standard library."""
 
+import http.client
 import json
 import time
 import urllib.error
@@ -8,6 +9,11 @@ import urllib.request
 from . import __version__
 
 USER_AGENT = f"abs-series-gaps/{__version__}"
+
+# Everything that can go wrong in transit or while decoding a body: refused or
+# reset connections, TLS errors and timeouts (OSError), truncated or garbled
+# HTTP (HTTPException), and bodies that are not UTF-8 JSON (ValueError).
+TRANSIENT = (OSError, http.client.HTTPException, ValueError)
 
 
 class ApiError(Exception):
@@ -18,10 +24,18 @@ class ApiError(Exception):
         self.status = status
 
 
+def _error_body(err):
+    """Up to 300 bytes of an error response; the read itself may fail."""
+    try:
+        return err.read(300).decode(errors="replace") if err.fp else ""
+    except TRANSIENT:
+        return ""
+
+
 def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep):
     """GET `url`, or POST `body` as JSON, and return the decoded response.
 
-    Retries 429 (honoring Retry-After), 5xx and network errors.
+    Retries 429 (honoring Retry-After), 5xx, and network or decode errors.
     """
     headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
     data = None
@@ -36,18 +50,28 @@ def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep)
                 return json.load(resp)
         except urllib.error.HTTPError as err:
             # The body names the problem, e.g. which Hardcover scope is missing.
-            detail = err.read(300).decode(errors="replace") if err.fp else ""
-            error = ApiError(f"HTTP {err.code} from {url} {detail}".rstrip(), err.code)
+            error = ApiError(f"HTTP {err.code} from {url} {_error_body(err)}".rstrip(), err.code)
             if err.code == 429:
-                after = err.headers.get("Retry-After", "")
-                wait = int(after) if after.isdigit() else 60
+                after = ((err.headers and err.headers.get("Retry-After")) or "").strip()
+                wait = int(after) if after.isdecimal() else 60
                 # A long wait means the daily quota is gone: stop, do not sleep for hours.
                 if wait > 300:
                     raise error from None
             elif err.code < 500:
                 raise error from None
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as err:
-            error = ApiError(f"{err} from {url}")
+        except TRANSIENT as err:
+            error = ApiError(f"{type(err).__name__}: {err} from {url}")
         if attempt < retries:
             sleep(wait)
     raise error
+
+
+def expect(value, kind, what):
+    """Return `value` if it is a `kind`, else raise ApiError naming `what`.
+
+    Turns a response of the wrong shape (a proxy error page, a changed API)
+    into an ordinary API failure instead of a KeyError deep in the caller.
+    """
+    if not isinstance(value, kind):
+        raise ApiError(f"unexpected response: {what} is {type(value).__name__}")
+    return value
