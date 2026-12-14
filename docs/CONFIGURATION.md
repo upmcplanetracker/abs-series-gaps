@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.0 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.1 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

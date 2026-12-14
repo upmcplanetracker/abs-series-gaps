@@ -70,6 +70,9 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 - Docs: ABS >= 2.26.0, large-library behavior, cosign verify, Unraid.
 - `main` protected: PR required, `test` and `lint` must pass.
 
+## Release 0.3.1
+- 0.3.0 tag/release locked (immutable) without an image; cosign-installer pinned to an exact version (no floating major tag); release job skips an existing release.
+
 ## Risks
 - Catalog errors and alternate editions cause false gaps.
 - Hardcover API is beta.
