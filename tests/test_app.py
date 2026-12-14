@@ -545,6 +545,25 @@ class RunOnceTests(unittest.TestCase):
                 mock.patch("traceback.print_exc"):
             self.assertEqual(self.go(), 1)
 
+    def test_fresh_deletes_database_then_runs(self):
+        self.assertEqual(self.go(), 0)
+        (self.dir / "cache.db-journal").write_text("x")
+        with mock.patch.object(cli, "Hardcover", lambda token: client()):
+            self.assertEqual(cli.run_once(fresh=True), 0)
+        self.assertFalse((self.dir / "cache.db-journal").exists())
+        db = sqlite3.connect(self.dir / "cache.db")
+        self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
+        db.close()
+
+    def test_fresh_waits_for_nothing_while_service_runs(self):
+        self.assertEqual(self.go(), 0)
+        held = cli._lock(self.dir)
+        try:
+            self.assertEqual(cli.run_once(fresh=True), 1)
+            self.assertTrue((self.dir / "cache.db").exists())  # not deleted under a running service
+        finally:
+            held.close()
+
     def test_unopenable_cache_is_configuration_error(self):
         (self.dir / "cache.db").mkdir()
         self.assertEqual(self.go(), 2)
@@ -590,6 +609,16 @@ class ScheduleTests(unittest.TestCase):
 
     def test_stamp_has_date_time_and_zone(self):
         self.assertRegex(cli.stamp(), r"^\d{4}-\d\d-\d\d \d\d:\d\d \S+$")
+
+    def test_flags_run_once_even_in_loop_mode(self):
+        waits = []
+        with mock.patch.object(cli, "run_once", return_value=0) as once, mock.patch("builtins.print"):
+            self.assertEqual(cli.main({"RUN_INTERVAL_HOURS": "24", "CONFIG_DIR": self.tmp.name},
+                                      waits.append, argv=["--fresh"]), 0)
+        once.assert_called_once_with(fresh=True)
+        self.assertEqual(waits, [])
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({}, argv=["--bogus"]), 2)
 
     def test_bad_interval(self):
         for bad in ("1h", "²", "9999999999"):

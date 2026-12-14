@@ -54,6 +54,7 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 - Folder-style ABS names cleaned before matching and merged (`William Gibson-Sprawl[1-3]` -> `Sprawl`); more trailing words ignored (Sequence, Duology, ...).
 - Title equal to the series name now counts as owned (Mr. Penumbra false gap); owning the collection itself is a `[CHECK]`, not N missing (Four Past Midnight).
 - Cache version 3 (series slug and author, book slug).
+- `--once` / `--fresh` command-line options for one-off runs; `--fresh` deletes cache.db under the run lock. A flag rather than an env var so it cannot stay on and wipe the database on every restart.
 
 ## CI / image
 - Publish: unit tests gate the image; smoke builds share the GHA cache with the multi-arch push so QEMU only runs on a cache miss; prerelease tags no longer move `latest`; semver major/minor tags.

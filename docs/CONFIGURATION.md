@@ -52,7 +52,7 @@ Each run is stamped with local date, time and zone at start and finish; loop mod
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `IGNORE_BOOKS`.
 
-Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration.
+Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration or unknown option.
 
 ## Failures and restarts
 
@@ -62,6 +62,21 @@ Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration.
 - Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally.
 - A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started; the next run is treated as a first run, so it shows no `NEW`.
 - An upgrade that changes the cache format clears cached lookups once; seen gaps are kept.
+
+## Starting over
+
+`--fresh` deletes `cache.db` (cached Hardcover lookups and the record of books already reported as missing), then does one run. It is a command-line option, not a setting, so it never stays on: the service keeps its schedule and its next run is a normal one.
+
+| Setup | Command |
+|---|---|
+| Quadlet | `podman exec systemd-abs-series-gaps python -m abs_series_gaps --fresh` |
+| Docker Compose | `docker compose run --rm abs-series-gaps --fresh` |
+| Podman Compose | `podman compose -f podman-compose.yaml run --rm abs-series-gaps --fresh` |
+
+- After it, nothing is marked `NEW` until the following run, as on a first run.
+- It is skipped (exit 1) if the service is in the middle of a run; try again when it finishes.
+- Not needed after changing `PINS`, `IGNORE_*` or ABS metadata: affected series are looked up again by themselves. Use it after Hardcover fixes a catalog entry you were waiting on (instead of waiting `CACHE_DAYS`), or to clear the `NEW` history.
+- `--once` runs one pass now without deleting anything.
 
 ## Matching
 

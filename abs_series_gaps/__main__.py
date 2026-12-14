@@ -1,4 +1,9 @@
-"""Command-line entry point: run once, or repeat every RUN_INTERVAL_HOURS."""
+"""Command-line entry point: run once, or repeat every RUN_INTERVAL_HOURS.
+
+Options (for one-off runs next to the service, e.g. via `podman exec`):
+  --once   run a single pass now, whatever RUN_INTERVAL_HOURS says
+  --fresh  delete cache.db first (Hardcover lookups and NEW history), then run once
+"""
 
 import datetime
 import fcntl
@@ -66,8 +71,22 @@ def _write_report(path, lines):
         os.close(directory)
 
 
-def run_once():
-    """One full pass. Exit codes: 0 ok, 1 run incomplete or skipped, 2 configuration error."""
+USAGE = "usage: python -m abs_series_gaps [--once] [--fresh]"
+DB_FILES = ("cache.db", "cache.db-journal", "cache.db-wal", "cache.db-shm")
+
+
+def _delete_database(directory):
+    """Remove cache.db and its journal files; called only while holding the run lock."""
+    for name in DB_FILES:
+        (directory / name).unlink(missing_ok=True)
+    print(f"{stamp()} fresh run: deleted {directory / 'cache.db'}", flush=True)
+
+
+def run_once(fresh=False):
+    """One full pass. Exit codes: 0 ok, 1 run incomplete or skipped, 2 configuration error.
+
+    `fresh` deletes the database first, under the lock so a running service is not hit.
+    """
     try:
         config = config_module.load()
         config.directory.mkdir(parents=True, exist_ok=True)
@@ -79,6 +98,12 @@ def run_once():
         print(f"{stamp()} another run is using {config.directory}; skipped", file=sys.stderr)
         return 1
     try:
+        if fresh:
+            try:
+                _delete_database(config.directory)
+            except OSError as err:
+                print(f"{stamp()} configuration error: cannot delete cache.db: {err}", file=sys.stderr)
+                return 2
         return _locked_run(config)
     finally:
         lock.close()
@@ -138,13 +163,17 @@ def _first_wait(env, hours, clock):
     return (left, last) if 0 < left <= hours * 3600 else (0, None)
 
 
-def main(env=os.environ, sleep=time.sleep, clock=time.time):
+def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     """Run once, or loop when an interval is set.
 
     In loop mode an incomplete run is retried at the next interval; a
     configuration error still exits so that it gets noticed. After a restart
     the loop waits out the rest of the interval since the last complete run.
     """
+    options = set(argv)
+    if options - {"--once", "--fresh"}:
+        print(USAGE, file=sys.stderr)
+        return 2
     zone = env.get("TZ", "").strip()
     if not valid_timezone(zone):
         print(f"configuration error: unknown TZ '{zone}'", file=sys.stderr)
@@ -154,6 +183,9 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time):
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
         return 2
+    if options:
+        # Flags never persist: a one-off run, then exit, even in a looping container's env.
+        return run_once(fresh="--fresh" in options)
     if hours:
         wait, last = _first_wait(env, hours, clock)
         if wait:
@@ -174,4 +206,4 @@ if __name__ == "__main__":
         stream.reconfigure(errors="backslashreplace")
     # As PID 1 in a container, SIGTERM is ignored unless handled.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    sys.exit(main())
+    sys.exit(main(argv=sys.argv[1:]))

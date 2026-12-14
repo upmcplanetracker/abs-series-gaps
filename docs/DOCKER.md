@@ -13,7 +13,8 @@ docker compose logs -f
 
 | Task | Command |
 |---|---|
-| Run now (one-shot) | `docker compose run --rm -e RUN_INTERVAL_HOURS=0 abs-series-gaps` |
+| Run now (one-shot) | `docker compose run --rm abs-series-gaps --once` |
+| Start over | `docker compose run --rm abs-series-gaps --fresh` ([what it deletes](CONFIGURATION.md#starting-over)) |
 | Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run; run now to see it at once) |
 | Update | `docker compose pull && docker compose up -d` |
 | Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` |
@@ -24,8 +25,8 @@ A one-shot run is skipped if the service is in the middle of a run. Keep `RUN_IN
 ## docker run (one-shot)
 
 ```bash
-docker run --rm --env-file .env -e RUN_INTERVAL_HOURS=0 -v abs-series-gaps:/config \
-  ghcr.io/upmcplanetracker/abs-series-gaps:latest
+docker run --rm --env-file .env -v abs-series-gaps:/config \
+  ghcr.io/upmcplanetracker/abs-series-gaps:latest --once
 ```
 
 ## Reaching Audiobookshelf
