@@ -8,4 +8,7 @@ COPY abs_series_gaps/ abs_series_gaps/
 RUN python -m compileall -q --invalidation-mode unchecked-hash abs_series_gaps
 USER 1000:1000
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
+# Unhealthy when the loop has shown no sign of life for 2 hours (see docs/CONFIGURATION.md).
+HEALTHCHECK --interval=5m --timeout=30s --start-period=2m --retries=2 \
+    CMD ["python", "-m", "abs_series_gaps", "--health"]
 ENTRYPOINT ["python", "-m", "abs_series_gaps"]

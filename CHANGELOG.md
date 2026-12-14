@@ -2,6 +2,13 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.3.4
+
+- Loop mode logs a line every hour while it waits: `Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`. A quiet log no longer looks like a hung container.
+- Health check: the loop touches `CONFIG_DIR/.alive` at start, before each series and before each hour of waiting. `--health` exits 1 when that file is more than 2 hours old. The image `HEALTHCHECK`, the Quadlet (`HealthCmd=`) and both compose files use it, so Docker, Podman, Unraid and monitors show a hung or dead loop as unhealthy.
+- `SECURITY.md`: how to report a vulnerability privately.
+- The `Run started` line shows the version, so shared logs say which release they came from.
+
 ## 0.3.3
 
 Upgrading: the first run looks every series up on Hardcover again (matching changed).

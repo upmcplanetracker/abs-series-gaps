@@ -14,4 +14,7 @@
 - [x] List files + --review (0.3.2)
 - [x] Key check every run + at startup, --check (0.3.2)
 - [x] Progress + DEBUG-log fixes (0.3.3)
+- [x] Hourly waiting line in loop mode (0.3.4)
+- [x] Health check (`--health`, HEALTHCHECK, Quadlet, compose) and SECURITY.md (0.3.4)
+- [ ] Turn on private vulnerability reporting: Settings → Code security (owner)
 - [ ] Run 0.3.3 image against the real library; check Gibson/Dune matches and links (owner)
