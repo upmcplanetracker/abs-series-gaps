@@ -76,6 +76,7 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 ## Release 0.3.2
 - `RUN_ON_START` (default false): skip the restart wait. An env var is fine here, unlike `--fresh`: left on, it only costs a cached extra run per restart.
 
+- Key check (ABS /status + /api/me, Hardcover me) at the start of every run and at loop startup; rejected key = exit 2; `--check`.
 - List files (`ignore-series.txt`, `ignore-books.txt`, `pins.txt`) + env, re-read each run; `--review` interactive pass (TTY only, one-off) appending to them.
 - From the second real run: merge by series_key; title cleaning with number; split-book check before lookup; near-name + same-author confidence; no wrong-author guesses; separate "no series" vs "no numbered books"; `DEBUG` raw API logging; cache version 4.
 

@@ -1,0 +1,57 @@
+"""Key check at the start of every run: two small requests before the full library read."""
+
+import re
+
+from .http import ApiError, request_json
+
+# API keys were added in Audiobookshelf 2.26.0.
+MIN_ABS = (2, 26, 0)
+ME = "query Me { me { username } }"
+
+
+class KeyProblem(Exception):
+    """A key was rejected: a configuration error, not something a retry fixes."""
+
+
+def _version(text):
+    parts = re.findall(r"\d+", text or "")[:3]
+    return tuple(int(p) for p in parts) if parts else None
+
+
+def check(config, client, get=None):
+    """Return log lines describing both connections; raise KeyProblem or ApiError.
+
+    KeyProblem: a key is wrong, expired or lacks access (fix the setting).
+    ApiError:   a service could not be reached or answered oddly (retry later).
+    """
+    get = get or request_json
+    lines = []
+    try:
+        status = get(f"{config.abs_url}/status", "")
+    except ApiError as err:
+        raise ApiError(f"cannot reach Audiobookshelf at {config.abs_url} (check ABS_URL and port): {err}") from None
+    version = status.get("serverVersion", "") if isinstance(status, dict) else ""
+    try:
+        me = get(f"{config.abs_url}/api/me", config.abs_token)
+    except ApiError as err:
+        if err.status in (401, 403):
+            raise KeyProblem(f"Audiobookshelf rejected ABS_API_KEY (HTTP {err.status}); "
+                             "create a new key in Settings > API Keys") from None
+        raise
+    user = me.get("username", "?") if isinstance(me, dict) else "?"
+    lines.append(f"Audiobookshelf {version or '(version unknown)'} at {config.abs_url}: key OK (user {user})")
+    parsed = _version(version)
+    if parsed and parsed < MIN_ABS:
+        lines.append(f"warning: Audiobookshelf {version} is older than 2.26.0, which this tool needs")
+
+    try:
+        reply = client.query(ME, {})
+    except ApiError as err:
+        if err.status in (401, 403):
+            raise KeyProblem("Hardcover rejected HARDCOVER_TOKEN (expired, revoked or missing read:catalog); "
+                             f"create a new key in Hardcover account settings > API. Detail: {err}") from None
+        raise
+    users = reply.get("me") or []
+    name = users[0].get("username", "?") if users and isinstance(users[0], dict) else "?"
+    lines.append(f"Hardcover: key OK (user {name})")
+    return lines
