@@ -17,7 +17,7 @@ Lists books you are missing from series you partly own in [Audiobookshelf](https
 
 Needs Audiobookshelf 2.26.0 or later and a free [Hardcover](https://hardcover.app) account.
 
-Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Unraid](docs/UNRAID.md) · [Settings](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
+Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Unraid](docs/UNRAID.md) · [Settings](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 **AI warning:** written with heavy use of Claude. Review before you run it.
 

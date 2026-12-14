@@ -214,7 +214,8 @@ class Report:
             self.checks.append(Check(series.name, shown, suggest))
 
 
-def run(series_list, config, client, store, today, emit, checks=None, progress=None, clock=time.monotonic):
+def run(series_list, config, client, store, today, emit, checks=None, progress=None, beat=None,
+        clock=time.monotonic):
     """Check every series and emit results. Returns the number of failed series.
 
     Raises ApiError when the run cannot be trusted: bad credentials, exhausted
@@ -222,7 +223,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     caller then keeps the previous report and records nothing.
 
     `progress` gets a log-only line every PROGRESS_EVERY series that printed
-    nothing; series blocks carry the same position in their header.
+    nothing; series blocks carry the same position in their header. `beat` runs
+    before each series (the health file).
     """
     report = Report(emit, checks)
     emit(LEGEND)
@@ -230,6 +232,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
     for series in todo:
+        if beat:
+            beat()
         checked += 1
         blocks = report.blocks
         # Evaluated when a block is printed, so elapsed includes this series' lookup.

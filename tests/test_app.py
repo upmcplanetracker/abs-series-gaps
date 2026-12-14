@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from abs_series_gaps import __main__ as cli
-from abs_series_gaps import abs_source, config, http
+from abs_series_gaps import abs_source, config, health, http
 from abs_series_gaps.hardcover import Hardcover
 from abs_series_gaps.match import find_missing, owned_positions, resolve
 from abs_series_gaps.models import CatalogBook, OwnedBook, Series
@@ -1075,6 +1075,21 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("next run in 2 hours, at ", waiting[0])
         self.assertIn("next run in 1 hour, at ", waiting[1])
 
+    def test_loop_touches_health_file_while_waiting(self):
+        alive = Path(self.tmp.name) / ".alive"
+        seen = []
+        env = {"RUN_INTERVAL_HOURS": "2", "CONFIG_DIR": self.tmp.name}
+
+        def sleep(seconds):
+            # Each hour of waiting starts with a fresh touch.
+            seen.append(alive.exists())
+            alive.unlink()
+
+        with mock.patch.object(cli, "run_once", side_effect=[1, 2]), mock.patch("builtins.print"):
+            self.assertEqual(cli.main(env, sleep), 2)
+        self.assertEqual(seen, [True, True])
+        self.assertTrue(alive.exists())
+
     def test_restart_after_interval_runs_now(self):
         self.record_run(1_000_000)
         self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 6 * 3600), (2, []))
@@ -1107,6 +1122,42 @@ class ScheduleTests(unittest.TestCase):
             with self.subTest(bad):
                 self.assertEqual(self.go(bad, []), (2, []))
 
+
+class HealthTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def test_missing_file_is_unhealthy(self):
+        self.assertEqual(health.check(self.dir)[0], 1)
+
+    def test_fresh_and_stale(self):
+        health.touch(self.dir)
+        mtime = (self.dir / health.NAME).stat().st_mtime
+        self.assertEqual(health.check(self.dir, lambda: mtime + 60), (0, "healthy: alive 1 min ago"))
+        status, message = health.check(self.dir, lambda: mtime + health.MAX_AGE + 1)
+        self.assertEqual(status, 1)
+        self.assertIn("no sign of life for 2.0 hours", message)
+
+    def test_unwritable_directory_does_not_raise(self):
+        health.touch(self.dir / "missing")
+
+    def test_cli_health_skips_config(self):
+        health.touch(self.dir)
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({"CONFIG_DIR": self.tmp.name, "TZ": "Nowhere/Bogus"},
+                                      argv=["--health"]), 0)
+            self.assertEqual(cli.main({"CONFIG_DIR": str(self.dir / "none")}, argv=["--health"]), 1)
+
+    def test_run_beats_before_each_series(self):
+        beats = []
+        store = Store(self.dir / "cache.db", 7)
+        with mock.patch("abs_series_gaps.run.resolve", return_value=None):
+            run([owned("A"), owned("B"), owned("C")], settings(CONFIG_DIR=self.tmp.name), client(),
+                store, "2026-01-01", lambda line: None, beat=lambda: beats.append(1))
+        store.close()
+        self.assertEqual(len(beats), 3)
 
 if __name__ == "__main__":
     unittest.main()

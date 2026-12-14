@@ -29,6 +29,14 @@ Volume=%h/abs-series-gaps:/config
 DropCapability=all
 NoNewPrivileges=true
 ReadOnly=true
+# Unhealthy when the loop has shown no sign of life for 2 hours.
+HealthCmd=python -m abs_series_gaps --health
+HealthInterval=5min
+HealthTimeout=30s
+HealthStartPeriod=2min
+HealthRetries=2
+# Stop an unhealthy container; Restart=on-failure then starts it again.
+#HealthOnFailure=kill
 
 [Service]
 Restart=on-failure

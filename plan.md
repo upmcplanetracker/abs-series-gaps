@@ -92,3 +92,5 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 ## Release 0.3.4
 
 - Hourly heartbeat while loop mode waits (`_wait` in `__main__.py`): odd part of an hour slept first, so each line shows whole hours left; target time fixed at the start of the wait.
+- Health: `health.py` touches `CONFIG_DIR/.alive` (loop start, each series via `run(beat=)`, each hour of waiting); `--health` handled before TZ/config validation so a bad setting cannot make the check itself fail; 2-hour limit = 1-hour heartbeat + margin. Write errors are swallowed: a stale file is then the signal.
+- `SECURITY.md`; private vulnerability reporting must be turned on by the owner (Settings → Code security).

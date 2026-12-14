@@ -120,6 +120,15 @@ Hardcover: key OK (user rickined)
 - Audiobookshelf older than 2.26.0 gets a warning.
 - `--check` runs only this test, without a run or touching the cache: `podman exec abs-series-gaps python -m abs_series_gaps --check` (exit 0 ok, 1 unreachable, 2 key rejected).
 
+## Health check
+
+The loop touches `.alive` in the config folder when it starts, before each series and before each hour of waiting. `python -m abs_series_gaps --health` exits `0` if that happened in the last 2 hours and `1` if not, so a hung or dead loop is reported as unhealthy, not just "running".
+
+- The image has a `HEALTHCHECK` (every 5 minutes) for Docker and Unraid; the Quadlet (`HealthCmd=`) and both compose files set the same check.
+- Status: `docker ps` / `podman ps` (`healthy` / `unhealthy`), or `podman healthcheck run abs-series-gaps`.
+- To restart an unhealthy container automatically, uncomment `HealthOnFailure=kill` in the Quadlet; `Restart=on-failure` then starts it again.
+- Right after the container starts there is no `.alive` yet; the 2-minute start period covers that. It also stays unhealthy if the config folder is not writable, which breaks runs anyway.
+
 ## Failures and restarts
 
 - `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and the next run retries.

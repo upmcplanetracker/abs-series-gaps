@@ -5,6 +5,7 @@ Options (for one-off runs next to the service, e.g. via `podman exec`):
   --fresh   delete cache.db first (Hardcover lookups and NEW history), then run once
   --review  run once, then go through each [CHECK] and save pins or ignores (needs -it)
   --check   only test ABS_URL and both API keys, then exit (0 ok, 1 unreachable, 2 key rejected)
+  --health  container health check: 0 if the loop showed a sign of life in the last 2 hours
 """
 
 import datetime
@@ -18,7 +19,7 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import abs_source, config as config_module, preflight, redact as redact_module, review as review_module
+from . import __version__, abs_source, config as config_module, health, preflight, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
@@ -74,7 +75,7 @@ def _write_report(path, lines):
         os.close(directory)
 
 
-USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review] [--check]"
+USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review] [--check] [--health]"
 DB_FILES = ("cache.db", "cache.db-journal", "cache.db-wal", "cache.db-shm")
 
 
@@ -129,7 +130,7 @@ def _locked_run(config, interactive=False):
         lines.append(line)
 
     try:
-        emit(f"Run started {stamp()}")
+        emit(f"Run started {stamp()} (abs-series-gaps {__version__})")
         client = Hardcover(config.hardcover_token)
         try:
             for line in preflight.check(config, client):
@@ -143,6 +144,7 @@ def _locked_run(config, interactive=False):
             datetime.date.today().isoformat(), emit, checks,
             # Progress lines go to the log only, not into report.txt.
             progress=lambda line: print(line, flush=True),
+            beat=lambda: health.touch(config.directory),
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report
@@ -216,10 +218,11 @@ def _first_wait(env, hours, clock):
 HEARTBEAT = 3600
 
 
-def _wait(seconds, sleep, clock):
+def _wait(seconds, sleep, clock, beat=lambda: None):
     """Sleep `seconds`, logging the time left every hour so the log shows the loop is alive.
 
     The odd part of an hour is slept first, so each line shows whole hours left.
+    `beat` runs before each sleep (the health file).
     """
     target = clock() + seconds
     first = seconds % HEARTBEAT or HEARTBEAT
@@ -227,6 +230,7 @@ def _wait(seconds, sleep, clock):
     while left > 0:
         chunk = min(first, left)
         first = HEARTBEAT
+        beat()
         sleep(chunk)
         left -= chunk
         if left > 0:
@@ -244,6 +248,11 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     unless RUN_ON_START is true.
     """
     options = set(argv)
+    directory = Path(env.get("CONFIG_DIR", "/config"))
+    if options == {"--health"}:
+        status, message = health.check(directory)
+        print(message, flush=True)
+        return status
     if options - {"--once", "--fresh", "--review", "--check"}:
         print(USAGE, file=sys.stderr)
         return 2
@@ -277,13 +286,14 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
                 return 2
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
-            _wait(wait, sleep, clock)
+            _wait(wait, sleep, clock, lambda: health.touch(directory))
     while True:
+        health.touch(directory)
         status = run_once()
         if not hours or status == 2:
             return status
         print(f"Next run {stamp(hours)} (every {hours} hours)", flush=True)
-        _wait(hours * 3600, sleep, clock)
+        _wait(hours * 3600, sleep, clock, lambda: health.touch(directory))
 
 
 if __name__ == "__main__":

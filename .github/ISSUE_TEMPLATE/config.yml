@@ -3,3 +3,6 @@ contact_links:
   - name: Settings and troubleshooting
     url: https://github.com/upmcplanetracker/abs-series-gaps/blob/main/docs/CONFIGURATION.md
     about: Most wrong matches are fixed with PINS or IGNORE_SERIES; the [CHECK] lines say what to add.
+  - name: Security problem
+    url: https://github.com/upmcplanetracker/abs-series-gaps/security/advisories/new
+    about: Report privately, not as a public issue (see SECURITY.md).

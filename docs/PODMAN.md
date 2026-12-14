@@ -27,6 +27,8 @@ loginctl enable-linger "$USER"   # run without being logged in
 - Run now with the unit's own settings: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --once`. Go through `[CHECK]`s: `podman exec -it ... --review` ([how](CONFIGURATION.md#review)). Lists: `~/abs-series-gaps/pins.txt`, `ignore-series.txt`, `ignore-books.txt` ([format](CONFIGURATION.md#lists)). Start over: `--fresh` instead of `--once` (see [Starting over](CONFIGURATION.md#starting-over)). Both are skipped if the service is in the middle of a run. The container name is `systemd-<unit>` unless the unit sets `ContainerName=`.
 - One-shot: remove `RUN_INTERVAL_HOURS` and `[Install]`, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
 
+Health: `podman ps` shows `healthy`/`unhealthy`; see [Health check](CONFIGURATION.md#health-check).
+
 ## Compose
 
 ```bash
