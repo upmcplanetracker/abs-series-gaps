@@ -15,7 +15,9 @@ Lists books you are missing from series you partly own in [Audiobookshelf](https
              to hide it, add to IGNORE_SERIES: Four Past Midnight
 ```
 
-Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Settings](docs/CONFIGURATION.md)
+Needs Audiobookshelf 2.26.0 or later and a free [Hardcover](https://hardcover.app) account.
+
+Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Unraid](docs/UNRAID.md) · [Settings](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
 
 **AI warning:** written with heavy use of Claude. Review before you run it.
 

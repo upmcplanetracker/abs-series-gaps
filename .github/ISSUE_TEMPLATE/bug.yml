@@ -1,0 +1,51 @@
+name: Bug or wrong match
+description: Something failed, or a series or book was matched wrongly.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Hobby project, answered when time allows. The log never contains your API keys, so it is safe to paste.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened
+      options:
+        - Wrong match or false [MISSING]
+        - Run failed or aborted
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: For a wrong match, the whole block for that series (from `==` to the next blank line). For a failure, the lines around the error.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: For a wrong match, the Hardcover link of the right series or book.
+  - type: input
+    id: version
+    attributes:
+      label: abs-series-gaps version
+      description: Image tag, e.g. 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: abs
+    attributes:
+      label: Audiobookshelf version
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Install
+      options: [Podman Quadlet, Podman Compose, Docker Compose, Unraid, Other]
+    validations:
+      required: true

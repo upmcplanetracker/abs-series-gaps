@@ -8,9 +8,25 @@ concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  test:
+  # The tag, __version__ and CHANGELOG.md must agree before anything is built.
+  version:
     # Only a newly created tag builds; moving an existing tag does not.
     if: github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tag matches __version__ and has a changelog section
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          code=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' abs_series_gaps/__init__.py)
+          test "$tag" = "$code" || { echo "::error::tag v$tag but __version__ is $code"; exit 1; }
+          grep -qx "## $tag" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $tag' section"; exit 1; }
+
+  test:
+    needs: version
     uses: ./.github/workflows/test.yml
 
   # Builds and starts the image natively on both architectures before anything is pushed.
@@ -69,6 +85,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless cosign signing: the signature is tied to this workflow run.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -93,14 +111,43 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - id: build
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          # Build provenance and an SBOM, stored with the image in GHCR.
+          provenance: mode=max
+          sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: |
             type=gha,scope=linux/amd64
             type=gha,scope=linux/arm64
+      - uses: sigstore/cosign-installer@v4
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+  # GitHub release with this version's CHANGELOG.md section as notes.
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## $version" '$0 == head {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

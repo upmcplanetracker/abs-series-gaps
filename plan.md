@@ -61,6 +61,15 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 - Dockerfile: bytecode precompiled (root filesystem is read-only, so it was recompiled every start).
 - Dependabot: 7-day cooldown, grouped, `chore` prefix.
 
+## Release 0.3.0
+- `__version__` 0.3.0; publish fails unless the tag, `__version__` and a `CHANGELOG.md` section agree; the release is created from that section.
+- User-Agent includes the repo URL.
+- Images: provenance (`mode=max`) and SBOM attestations, keyless cosign signature.
+- `ruff check` in CI (version in `requirements-dev.txt`, Dependabot pip).
+- Bug/wrong-match issue form; Unraid template (`99:100`, read-only, no icon to avoid implying an official ABS app).
+- Docs: ABS >= 2.26.0, large-library behavior, cosign verify, Unraid.
+- `main` protected: PR required, `test` and `lint` must pass.
+
 ## Risks
 - Catalog errors and alternate editions cause false gaps.
 - Hardcover API is beta.

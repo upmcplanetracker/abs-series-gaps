@@ -8,7 +8,9 @@ import urllib.request
 
 from . import __version__
 
-USER_AGENT = f"abs-series-gaps/{__version__}"
+HOMEPAGE = "https://github.com/upmcplanetracker/abs-series-gaps"
+# Identifies the project to Hardcover and ABS, with a way to reach it.
+USER_AGENT = f"abs-series-gaps/{__version__} (+{HOMEPAGE})"
 
 # Everything that can go wrong in transit or while decoding a body: refused or
 # reset connections, TLS errors and timeouts (OSError), truncated or garbled

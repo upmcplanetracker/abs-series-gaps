@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!-- Unraid template. Install: docs/UNRAID.md -->
+<Container version="2">
+  <Name>abs-series-gaps</Name>
+  <Repository>ghcr.io/upmcplanetracker/abs-series-gaps:latest</Repository>
+  <Registry>https://github.com/upmcplanetracker/abs-series-gaps/pkgs/container/abs-series-gaps</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/upmcplanetracker/abs-series-gaps/issues</Support>
+  <Project>https://github.com/upmcplanetracker/abs-series-gaps</Project>
+  <Overview>Lists books missing from series you partly own in Audiobookshelf, using Hardcover as the catalog. Runs every N hours; the report is in the container log and in /config/report.txt. Read-only; downloads nothing. Needs Audiobookshelf 2.26.0 or later.</Overview>
+  <Category>MediaServer:Books Tools:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/upmcplanetracker/abs-series-gaps/main/unraid/abs-series-gaps.xml</TemplateURL>
+  <!-- No icon: an Audiobookshelf logo would suggest an official app. -->
+  <Icon/>
+  <!-- Unraid's nobody:users owns appdata; the root filesystem stays read-only. -->
+  <ExtraParams>--user 99:100 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges</ExtraParams>
+  <PostArgs/>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/abs-series-gaps" Mode="rw" Description="cache.db and report.txt" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/abs-series-gaps</Config>
+  <Config Name="ABS_URL" Target="ABS_URL" Default="http://192.168.1.10:13378" Mode="" Description="Audiobookshelf URL, with http:// and port" Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="ABS_API_KEY" Target="ABS_API_KEY" Default="" Mode="" Description="Audiobookshelf: Settings > API Keys" Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="HARDCOVER_TOKEN" Target="HARDCOVER_TOKEN" Default="" Mode="" Description="Hardcover: account settings > API" Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="RUN_INTERVAL_HOURS" Target="RUN_INTERVAL_HOURS" Default="24" Mode="" Description="Repeat every N hours. Keep above 0: Unraid restarts a container that exits." Type="Variable" Display="always" Required="true" Mask="false">24</Config>
+  <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="IANA time zone for log times and release dates" Type="Variable" Display="always" Required="false" Mask="false">America/New_York</Config>
+  <Config Name="LIBRARIES" Target="LIBRARIES" Default="" Mode="" Description="Book library names, ; separated (empty = all)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="IGNORE_SERIES" Target="IGNORE_SERIES" Default="" Mode="" Description="Series names, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="IGNORE_BOOKS" Target="IGNORE_BOOKS" Default="" Mode="" Description="Hardcover book IDs from the report, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PINS" Target="PINS" Default="" Mode="" Description="Series name=Hardcover ID;Other=ID (copy from [CHECK] lines)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="INCLUDE_FRACTIONAL" Target="INCLUDE_FRACTIONAL" Default="false" Mode="" Description="Prequels (#0) and novellas (#1.5)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="INCLUDE_UPCOMING" Target="INCLUDE_UPCOMING" Default="true" Mode="" Description="[SOON] lines" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="CACHE_DAYS" Target="CACHE_DAYS" Default="7" Mode="" Description="How long Hardcover results are reused" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
+</Container>

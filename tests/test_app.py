@@ -256,7 +256,7 @@ class SourceTests(unittest.TestCase):
     def test_wrong_shape_is_an_api_error(self):
         for reply in ({"error": "nope"}, ["x"], {"libraries": None}):
             with self.subTest(reply), self.assertRaises(http.ApiError):
-                abs_source.fetch_series("http://abs", "k", get=lambda url, token: reply)
+                abs_source.fetch_series("http://abs", "k", get=lambda url, token, reply=reply: reply)
 
     def test_null_media_is_tolerated(self):
         self.assertEqual(abs_source.to_owned({"media": None}, "S").title, "")

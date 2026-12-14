@@ -93,7 +93,7 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
             series = merged.setdefault(key, Series(name))
             series.abs_names.add(raw["name"])
             seen_items = item_ids.setdefault(key, set())
-            for item, book in zip(items, owned):
+            for item, book in zip(items, owned, strict=True):
                 # The same library item listed twice would only add noise.
                 item_id = item.get("id")
                 if item_id:

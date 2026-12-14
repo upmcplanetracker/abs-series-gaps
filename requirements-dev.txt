@@ -1,0 +1,2 @@
+# Development and CI tools only; the app itself uses the standard library.
+ruff==0.17.7
