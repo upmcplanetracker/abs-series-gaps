@@ -12,6 +12,8 @@ Environment=ABS_URL=http://audiobookshelf
 # Repeat every N hours (24 = daily, 168 = weekly).
 Environment=RUN_INTERVAL_HOURS=24
 Environment=TZ=America/New_York
+# Run at every start instead of waiting for the schedule.
+#Environment=RUN_ON_START=true
 # Optional settings, see docs/CONFIGURATION.md
 #Environment="LIBRARIES=Audiobooks;Ebooks"
 #Environment="IGNORE_SERIES=Some Series;Another"

@@ -56,6 +56,11 @@ def interval_hours(env=os.environ):
                    "RUN_INTERVAL_HOURS", MAX_INTERVAL_HOURS)
 
 
+def run_on_start(env=os.environ):
+    """RUN_ON_START: run as soon as the container starts instead of resuming the schedule."""
+    return _flag(env, "RUN_ON_START", False)
+
+
 def _url(value):
     """ABS_URL must be absolute http(s); a bare host:port is a config error, not a network one."""
     parts = urllib.parse.urlsplit(value)

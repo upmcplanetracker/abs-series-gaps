@@ -23,6 +23,7 @@
   <Config Name="ABS_API_KEY" Target="ABS_API_KEY" Default="" Mode="" Description="Audiobookshelf: Settings > API Keys" Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="HARDCOVER_TOKEN" Target="HARDCOVER_TOKEN" Default="" Mode="" Description="Hardcover: account settings > API" Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="RUN_INTERVAL_HOURS" Target="RUN_INTERVAL_HOURS" Default="24" Mode="" Description="Repeat every N hours. Keep above 0: Unraid restarts a container that exits." Type="Variable" Display="always" Required="true" Mask="false">24</Config>
+  <Config Name="RUN_ON_START" Target="RUN_ON_START" Default="false" Mode="" Description="true = run at every container start instead of waiting for the schedule" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="IANA time zone for log times and release dates" Type="Variable" Display="always" Required="false" Mask="false">America/New_York</Config>
   <Config Name="LIBRARIES" Target="LIBRARIES" Default="" Mode="" Description="Book library names, ; separated (empty = all)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="IGNORE_SERIES" Target="IGNORE_SERIES" Default="" Mode="" Description="Series names, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>

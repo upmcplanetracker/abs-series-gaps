@@ -595,6 +595,16 @@ class ScheduleTests(unittest.TestCase):
         self.record_run(1_000_000)
         self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 3600), (2, [4 * 3600]))
 
+    def test_run_on_start_skips_the_wait(self):
+        self.record_run(1_000_000)
+        env = {"RUN_INTERVAL_HOURS": "5", "CONFIG_DIR": self.tmp.name, "RUN_ON_START": "true"}
+        waits = []
+        with mock.patch.object(cli, "run_once", side_effect=[2]), mock.patch("builtins.print"):
+            self.assertEqual(cli.main(env, waits.append, lambda: 1_000_000 + 3600), 2)
+        self.assertEqual(waits, [])
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({**env, "RUN_ON_START": "sometimes"}), 2)
+
     def test_restart_after_interval_runs_now(self):
         self.record_run(1_000_000)
         self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 6 * 3600), (2, []))

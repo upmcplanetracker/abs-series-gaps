@@ -73,6 +73,9 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 ## Release 0.3.1
 - 0.3.0 tag/release locked (immutable) without an image; cosign-installer pinned to an exact version (no floating major tag); release job skips an existing release.
 
+## Release 0.3.2
+- `RUN_ON_START` (default false): skip the restart wait. An env var is fine here, unlike `--fresh`: left on, it only costs a cached extra run per restart.
+
 ## Risks
 - Catalog errors and alternate editions cause false gaps.
 - Hardcover API is beta.

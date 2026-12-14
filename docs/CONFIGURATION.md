@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.1 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.2 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -36,6 +36,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `ABS_API_KEY` or `ABS_API_KEY_FILE` | required | ABS API key |
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
 | `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` (up to `8760`) repeats `N` hours after each complete run |
+| `RUN_ON_START` | `false` | `true` runs at every container start instead of resuming the schedule (see below) |
 | `TZ` | `UTC` | IANA name such as `America/New_York`; used for log times and release dates |
 | `LIBRARIES` | all | ABS book library names, `;` separated |
 | `IGNORE_SERIES` | none | Series names, `;` separated |
@@ -71,7 +72,7 @@ Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration or unknown opt
 
 - `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and the next run retries.
 - Each finished lookup is cached at once, so a retry continues where the last run stopped.
-- After a restart (reboot, image update, `.env` change) loop mode does not run at once: it waits for the rest of the interval since the last complete run and logs when that is. To see a change now, do a one-shot run.
+- After a restart (reboot, image update, `.env` change) loop mode does not run at once: it waits for the rest of the interval since the last complete run and logs when that is. To see a change now, do a one-shot run, or set `RUN_ON_START=true` to run at every start. That is safe to leave on: a restart then costs one extra run, mostly served from the cache.
 - Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally.
 - A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started; the next run is treated as a first run, so it shows no `NEW`.
 - An upgrade that changes the cache format clears cached lookups once; seen gaps are kept.

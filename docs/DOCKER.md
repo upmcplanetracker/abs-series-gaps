@@ -15,7 +15,7 @@ docker compose logs -f
 |---|---|
 | Run now (one-shot) | `docker compose run --rm abs-series-gaps --once` |
 | Start over | `docker compose run --rm abs-series-gaps --fresh` ([what it deletes](CONFIGURATION.md#starting-over)) |
-| Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run; run now to see it at once) |
+| Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run, or at once with `RUN_ON_START=true`) |
 | Update | `docker compose pull && docker compose up -d` |
 | Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` |
 | Stop | `docker compose down` (`-v` also deletes the cache) |

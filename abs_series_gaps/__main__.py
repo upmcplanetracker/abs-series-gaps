@@ -168,7 +168,8 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
 
     In loop mode an incomplete run is retried at the next interval; a
     configuration error still exits so that it gets noticed. After a restart
-    the loop waits out the rest of the interval since the last complete run.
+    the loop waits out the rest of the interval since the last complete run,
+    unless RUN_ON_START is true.
     """
     options = set(argv)
     if options - {"--once", "--fresh"}:
@@ -180,13 +181,16 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
         return 2
     try:
         hours = config_module.interval_hours(env)
+        immediate = config_module.run_on_start(env)
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
         return 2
     if options:
         # Flags never persist: a one-off run, then exit, even in a looping container's env.
         return run_once(fresh="--fresh" in options)
-    if hours:
+    if hours and immediate:
+        print("RUN_ON_START is on: running now instead of waiting for the schedule", flush=True)
+    elif hours:
         wait, last = _first_wait(env, hours, clock)
         if wait:
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",

@@ -2,6 +2,10 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.3.2
+
+- `RUN_ON_START=true` runs as soon as the container starts, instead of waiting for the rest of the interval since the last complete run. Default `false`.
+
 ## 0.3.1
 
 Same features as 0.3.0, which has no image: its publish run failed while signing, and its release cannot be changed.

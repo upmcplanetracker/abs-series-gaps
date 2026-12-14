@@ -22,7 +22,7 @@ loginctl enable-linger "$USER"   # run without being logged in
 ```
 
 - Report file: `~/abs-series-gaps/report.txt`.
-- After editing the unit: `daemon-reload`, then `restart`. The new settings apply at the next scheduled run; the log shows when that is.
+- After editing the unit: `daemon-reload`, then `restart`. The new settings apply at the next scheduled run (the log shows when), or at once with `Environment=RUN_ON_START=true`.
 - Run now with the unit's own settings: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --once`. Start over: `--fresh` instead of `--once` (see [Starting over](CONFIGURATION.md#starting-over)). Both are skipped if the service is in the middle of a run. The container name is `systemd-<unit>` unless the unit sets `ContainerName=`.
 - One-shot: remove `RUN_INTERVAL_HOURS` and `[Install]`, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
 
@@ -40,7 +40,7 @@ systemctl --user enable podman-restart.service   # restart after reboot
 |---|---|
 | Run now (one-shot) | `podman compose -f podman-compose.yaml run --rm abs-series-gaps --once` |
 | Start over | `podman compose -f podman-compose.yaml run --rm abs-series-gaps --fresh` |
-| Apply `.env` changes | `podman compose -f podman-compose.yaml up -d --force-recreate` (takes effect at the next scheduled run) |
+| Apply `.env` changes | `podman compose -f podman-compose.yaml up -d --force-recreate` (takes effect at the next scheduled run, or at once with `RUN_ON_START=true`) |
 | Stop | `podman compose -f podman-compose.yaml down` |
 
 A one-shot run is skipped if the service is in the middle of a run. Keep `RUN_INTERVAL_HOURS` above `0` in `.env`: with `0` and `restart: always`, the finished container is started again endlessly.
