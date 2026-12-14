@@ -112,7 +112,7 @@ class RunTests(unittest.TestCase):
 
     def test_report_and_cache(self):
         lines, requests = self.once(owned(asin="B000000001"))
-        self.assertIn("== Saga of Tests · A. Writer", lines)
+        self.assertTrue(any(line.startswith("== Saga of Tests · A. Writer   [") for line in lines))
         self.assertIn("   Hardcover: Saga of Tests  https://hardcover.app/series/saga-of-tests", lines)
         self.assertIn("   [MISSING] #2 Two (2002-01-01) [20]  https://hardcover.app/books/b20", lines)
         self.assertIn("   [SOON]    #4 Four (2999-01-01) [40]  https://hardcover.app/books/b40", lines)
@@ -143,8 +143,9 @@ class RunTests(unittest.TestCase):
                      "2026-01-01", lines.append)
         store.close()
         self.assertEqual(failed, 0)  # garbage parses to an empty catalog: reported, not fatal
-        self.assertIn("== Bad · A. Writer", lines)
-        self.assertIn('   [CHECK]   Hardcover series "99" has no numbered books', lines)
+        self.assertTrue(any(line.startswith("== Bad · A. Writer   [") for line in lines))
+        self.assertTrue(any(line.startswith('   [CHECK]   Hardcover series "99" numbers none of its books')
+                            for line in lines))
         self.assertTrue(any(line.startswith("   [MISSING] #2 Two") for line in lines))
 
     def test_unexpected_exception_is_a_series_error(self):
@@ -156,7 +157,7 @@ class RunTests(unittest.TestCase):
             failed = run([owned("A"), owned("B")], conf, client(), store, "2026-01-01", lines.append)
         store.close()
         self.assertEqual(failed, 1)
-        self.assertIn("== A · A. Writer", lines)
+        self.assertTrue(any(line.startswith("== A · A. Writer   [") for line in lines))
         self.assertTrue(any(line.startswith("   [ERROR]   lookup failed: unexpected data (KeyError")
                             for line in lines))
 
@@ -322,6 +323,14 @@ class HttpTests(unittest.TestCase):
         self.assertIn("chars)", logged[1])
         self.assertFalse(any("SECRET-TOKEN" in line for line in logged))
 
+    def test_debug_redacts_tokens_in_replies(self):
+        reply = '{"id":"u1","username":"rickined","token":"eyJhbGciOi.payload.sig","x":{"accessToken": "abc"}}'
+        text = http.redact(reply)
+        self.assertNotIn("eyJ", text)
+        self.assertNotIn("abc", text)
+        self.assertIn('"token":"[redacted]"', text)
+        self.assertIn('"username":"rickined"', text)
+
     def test_unreadable_error_body(self):
         error = urllib.error.HTTPError("u", 404, "gone", Message(), mock.Mock())
         error.read = mock.Mock(side_effect=ConnectionResetError())
@@ -470,7 +479,7 @@ class ReadableReportTests(unittest.TestCase):
         self.assertEqual([b.sequence for b in series[0].books], ["1", "2"])
         self.assertEqual(len(series[0].abs_names), 2)
         lines = self.once(series)
-        self.assertIn("== Lazarus Long · Robert A. Heinlein", lines)
+        self.assertTrue(any(line.startswith("== Lazarus Long · Robert A. Heinlein   [") for line in lines))
         self.assertTrue(any(line.startswith("   in ABS as: Lazarus Long[1-5]; Robert A.") for line in lines))
         self.assertIn("   have: #1 Methuselah's Children, #2 Time Enough for Love", lines)
 
@@ -520,6 +529,57 @@ class ReadableReportTests(unittest.TestCase):
         with mock.patch.object(sys.modules[__name__], "CATALOG", CATALOG + [extra]):
             lines = self.once([owned("Saga of Tests", asin="B000000001")], CACHE_DAYS="0")
         self.assertIn("   [MISSING] #6 Six (2005-01-01) [60]  NEW  https://hardcover.app/books/b60", lines)
+
+
+class ProgressTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_format(self):
+        from abs_series_gaps.run import Progress
+        now = [100.0]
+        tracker = Progress(287, clock=lambda: now[0], now=lambda: 0)
+        now[0] += 41
+        self.assertRegex(tracker.at(12), r"^12/287 · 0:41 elapsed · ETA \d\d:\d\d, 16 min left$")
+        now[0] += 3600
+        self.assertRegex(tracker.at(100), r"^100/287 · 1:00:41 elapsed · ETA \d\d:\d\d, 1 h 53 min left$")
+        self.assertEqual(tracker.at(287), "287/287 · 1:00:41 elapsed")
+
+    def test_tick_every_ten_quiet_series_log_only(self):
+        quiet = [Series(f"S{n}", [OwnedBook("T", "1", author="A")]) for n in range(25)]
+        ticks, lines = [], []
+        store = Store(Path(self.tmp.name) / "cache.db", 7)
+        try:
+            with mock.patch("abs_series_gaps.run._lookup", return_value=None), \
+                    mock.patch("abs_series_gaps.run.Report.check"):
+                run(quiet, settings(CONFIG_DIR=self.tmp.name), client(), store, "2026-01-01",
+                    lines.append, progress=ticks.append)
+        finally:
+            store.close()
+        self.assertEqual([t.split(" · ")[0] for t in ticks], ["-- 10/25", "-- 20/25"])
+        self.assertFalse(any(line.startswith("--") for line in lines))
+
+    def test_no_tick_when_that_series_printed_a_block(self):
+        series = [Series(f"S{n}", [OwnedBook("T", "1", author="A")]) for n in range(10)]
+        ticks, lines = [], []
+        store = Store(Path(self.tmp.name) / "cache.db", 7)
+        try:
+            with mock.patch("abs_series_gaps.run._lookup", return_value=None):
+                run(series, settings(CONFIG_DIR=self.tmp.name), client(), store, "2026-01-01",
+                    lines.append, progress=ticks.append)
+        finally:
+            store.close()
+        self.assertEqual(ticks, [])
+        self.assertTrue(any(line.startswith("== S9 · A   [10/10 · ") for line in lines))
+
+    def test_review_shows_header_without_position(self):
+        from abs_series_gaps.run import Report
+        checks = []
+        report = Report(lambda line: None, checks)
+        report.position = lambda: "3/9 · 0:05 elapsed"
+        report.check(Series("X", [OwnedBook("T", author="A")]), ["   [CHECK]   x"])
+        self.assertEqual(checks[0].lines[0], "== X · A")
 
 
 class SecondRunTests(unittest.TestCase):
@@ -701,6 +761,152 @@ class PreflightTests(unittest.TestCase):
             preflight.check(self.conf(), client(), get=down)
         self.assertNotIsInstance(caught.exception, preflight.KeyProblem)
         self.assertIn("check ABS_URL and port", str(caught.exception))
+
+
+
+class DebugLogReplayTests(unittest.TestCase):
+    """Hardcover replies from a DEBUG run on a real library (Dec 2026), trimmed."""
+
+    @staticmethod
+    def hardcover(by_name=None, search=None, editions=None, books=None):
+        by_name, search, books = by_name or {}, search or {}, books or {}
+
+        def post(url, token, body):
+            q, v = body["query"], body["variables"]
+            if "query Editions" in q:
+                return {"data": {"editions": editions or []}}
+            if "query SeriesByName" in q:
+                return {"data": {"series": by_name.get(v["name"], [])}}
+            if "query SearchSeries" in q:
+                hits = [{"document": d} for d in search.get(v["query"], [])]
+                return {"data": {"search": {"results": {"hits": hits}}}}
+            sid = v["id"]
+            name, author, entries = books[sid]
+            rows = [{"position": p, "book": {"id": i, "title": t, "release_date": "2000-01-01", "slug": f"b{i}"}}
+                    for p, i, t in entries]
+            return {"data": {"series": [{"id": sid, "name": name, "slug": f"s{sid}",
+                                         "author": {"name": author} if author else None, "book_series": rows}]}}
+        return client(post)
+
+    def test_empty_duplicates_skipped_and_suffix_retried(self):
+        gibson = {"author_name": "William Gibson"}
+        hc = self.hardcover(
+            search={"Bridge Trilogy": [{**gibson, "id": "297827", "name": "Bridge Trilogy", "books_count": 0}],
+                    "Bridge": [{**gibson, "id": "5000", "name": "Bridge", "books_count": 3}]},
+            books={5000: ("Bridge", "William Gibson", [(1, 1, "Virtual Light"), (2, 2, "Idoru"),
+                                                        (3, 3, "All Tomorrow's Parties")])})
+        series = Series("Bridge Trilogy", [OwnedBook("Virtual Light", "1", author="William Gibson")])
+        match = resolve(series, hc)
+        self.assertEqual((match.series_id, match.confident), (5000, True))
+
+    def test_co_author_counts(self):
+        hc = self.hardcover(by_name={"DUNE: The Schools of Dune Trilogy": [
+            {"id": 322596, "name": "DUNE: The Schools of Dune Trilogy", "author": {"name": "Brian Herbert"}}]})
+        series = Series("DUNE: The Schools of Dune Trilogy",
+                        [OwnedBook("Mentats of Dune", "2", author="Kevin J. Anderson, Brian Herbert")])
+        self.assertEqual(resolve(series, hc).how, "name+author")
+
+    def test_name_match_without_your_books_is_reviewed(self):
+        from abs_series_gaps.run import _lookup
+        edition = {"book": {"id": 376371, "book_series": [
+            {"series": {"id": 50902, "name": "The Great Schools of Dune", "canonical_id": None}}]}}
+        hc = self.hardcover(
+            editions=[edition],
+            by_name={"The Dune Sequence": [{"id": 175091, "name": "The Dune Sequence",
+                                            "author": {"name": "Brian Herbert"}}]},
+            books={175091: ("The Dune Sequence", "Brian Herbert", [(4, 9, "God Emperor of Dune")]),
+                   50902: ("The Great Schools of Dune", None, [(1, 266174, "Sisterhood of Dune"),
+                                                                (2, 376371, "Mentats of Dune")])})
+        series = Series("The Dune Sequence", [OwnedBook("Mentats of Dune", "5", asin="B00IOTH6UG",
+                                                        author="Brian Herbert, Kevin J. Anderson")])
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "c.db", 7)
+            try:
+                found = _lookup(series, settings(CONFIG_DIR=d), hc, store)
+            finally:
+                store.close()
+        self.assertEqual((found.match.series_id, found.match.confident), (50902, False))
+        self.assertEqual(found.name, "The Great Schools of Dune")
+
+
+
+class RedactionTests(unittest.TestCase):
+    ABS_KEY = "abs-key-0123456789abcdef"
+    HC_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl"
+
+    def setUp(self):
+        from abs_series_gaps import redact
+        self.redact = redact
+        self.addCleanup(redact._known.clear)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def assertClean(self, text):
+        for secret in (self.ABS_KEY, self.HC_KEY, "eyJ", "s3cr3t-value-123"):
+            self.assertNotIn(secret, text)
+
+    def test_configured_keys_are_masked_everywhere(self):
+        settings(CONFIG_DIR=self.tmp.name, ABS_API_KEY=self.ABS_KEY, HARDCOVER_TOKEN="Bearer " + self.HC_KEY)
+        text = f"url?key={self.ABS_KEY} header Bearer {self.HC_KEY} raw {self.HC_KEY}"
+        self.assertClean(self.redact.redact(text))
+
+    def test_keys_from_files_are_masked(self):
+        key_file = Path(self.tmp.name) / "abs_key"
+        key_file.write_text(self.ABS_KEY + "\n")
+        settings(CONFIG_DIR=self.tmp.name, ABS_API_KEY="", ABS_API_KEY_FILE=str(key_file))
+        self.assertEqual(self.redact.redact(f"x {self.ABS_KEY} y"), "x [redacted] y")
+
+    def test_credential_fields_jwts_and_bearer(self):
+        reply = ('{"username":"eric","token":"abc","accessToken":"def","refresh_token":"ghi",'
+                 '"apiKey":"jkl","password":"s3cr3t-value-123","sessionId":"mno","nested":{"x":"'
+                 + self.HC_KEY + '"},"note":"Authorization: Bearer opaque-123"}')
+        text = self.redact.redact(reply)
+        self.assertClean(text)
+        for leaked in ('"abc"', '"def"', '"ghi"', '"jkl"', '"mno"', "opaque-123"):
+            self.assertNotIn(leaked, text)
+        self.assertIn('"username":"eric"', text)
+
+    def test_ordinary_text_is_untouched(self):
+        line = "   [MISSING] #6 A Court of Splintered Harmony (2026-10-27) [430559]  https://hardcover.app/books/x"
+        self.assertEqual(self.redact.redact(line), line)
+
+    def test_short_values_are_not_registered(self):
+        self.redact.add_secret("k")
+        self.assertEqual(self.redact.redact("keep this"), "keep this")
+
+    def test_api_error_messages_are_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        err = http.ApiError(f'HTTP 401 from u {{"token":"x","echo":"{self.ABS_KEY}"}}', 401)
+        self.assertClean(str(err))
+
+    def test_stream_masks_prints_and_tracebacks(self):
+        import io
+        import traceback
+        self.redact.add_secret(self.ABS_KEY)
+        buffer = io.StringIO()
+        stream = self.redact.Stream(buffer)
+        print(f"key is {self.ABS_KEY}", file=stream)
+        try:
+            raise RuntimeError(f"failed with {self.HC_KEY}")
+        except RuntimeError:
+            traceback.print_exc(file=stream)
+        self.assertClean(buffer.getvalue())
+        self.assertIn("[redacted]", buffer.getvalue())
+
+    def test_report_file_is_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        path = Path(self.tmp.name) / "report.txt"
+        cli._write_report(path, [f"line with {self.ABS_KEY}"])
+        self.assertEqual(path.read_text(), "line with [redacted]\n")
+
+    def test_debug_output_is_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        logged = []
+        with mock.patch.object(http, "DEBUG", True), \
+                mock.patch("builtins.print", lambda *a, **k: logged.append(" ".join(map(str, a)))):
+            http._debug(f'<- 200 {{"token":"{self.HC_KEY}","echo":"{self.ABS_KEY}"}}')
+        self.assertClean(logged[0])
+
 
 
 class RunOnceTests(unittest.TestCase):

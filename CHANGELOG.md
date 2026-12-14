@@ -2,6 +2,17 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.3.3
+
+Upgrading: the first run looks every series up on Hardcover again (matching changed).
+
+- Progress: each series block shows `[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`; every 10 series without anything to report, a progress line goes to the log (not to `report.txt`).
+- Security: `DEBUG` printed the Audiobookshelf user token contained in the `/api/me` reply. All output is now redacted: the configured `ABS_API_KEY` and `HARDCOVER_TOKEN` values wherever they appear, JSON fields named like credentials, anything shaped like a JWT or a `Bearer` value. This covers the log (stdout and stderr, tracebacks included), API error messages, debug output and `report.txt`. If you shared a 0.3.2 debug log, regenerate that token in Audiobookshelf.
+- Search results with no books (empty duplicates such as "Bridge Trilogy" by William Gibson) are skipped, and a name ending in Trilogy/Series/... is also looked up without it ("Bridge").
+- Co-authors count when comparing authors ("Brian Herbert, Kevin J. Anderson").
+- A series found by name that contains none of your books Hardcover could identify is reported for review, suggesting the series those books are in ("The Dune Sequence").
+- "No numbered books" checks say gaps can't be checked and how to hide them.
+
 ## 0.3.2
 
 Upgrading: the first run looks every series up on Hardcover again (matching changed).

@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from . import __version__
+from . import redact as redact_module
 
 HOMEPAGE = "https://github.com/upmcplanetracker/abs-series-gaps"
 # Identifies the project to Hardcover and ABS, with a way to reach it.
@@ -19,14 +20,18 @@ USER_AGENT = f"abs-series-gaps/{__version__} (+{HOMEPAGE})"
 TRANSIENT = (OSError, http.client.HTTPException, ValueError)
 
 
-# Set by DEBUG=true: every request and raw reply goes to stderr, without credentials.
+# Set by DEBUG=true: every request and raw reply goes to stderr; credential fields are redacted.
 DEBUG = False
 # Replies are cut here; ABS series pages can be megabytes.
 DEBUG_LIMIT = 4000
 
 
+redact = redact_module.redact
+
+
 def _debug(message):
     if DEBUG:
+        message = redact(message)
         text = message if len(message) <= DEBUG_LIMIT else message[:DEBUG_LIMIT] + f" ... ({len(message)} chars)"
         print(f"debug: {text}", file=sys.stderr, flush=True)
 
@@ -35,7 +40,8 @@ class ApiError(Exception):
     """A request failed permanently. `status` is None for network errors."""
 
     def __init__(self, message, status=None):
-        super().__init__(message)
+        # Error bodies are echoed into the log; they must not carry credentials.
+        super().__init__(redact_module.redact(message))
         self.status = status
 
 

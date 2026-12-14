@@ -80,6 +80,11 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 - List files (`ignore-series.txt`, `ignore-books.txt`, `pins.txt`) + env, re-read each run; `--review` interactive pass (TTY only, one-off) appending to them.
 - From the second real run: merge by series_key; title cleaning with number; split-book check before lookup; near-name + same-author confidence; no wrong-author guesses; separate "no series" vs "no numbered books"; `DEBUG` raw API logging; cache version 4.
 
+## Release 0.3.3
+- Progress (block headers + log-only line every 10 quiet series, ETA from average so far).
+- `redact.py`: known keys (registered at config load) + credential-named JSON fields + JWT/Bearer patterns; applied to stdout/stderr (wrapper), ApiError messages, debug, report.txt.
+- From a DEBUG run: redact credential fields in debug replies (ABS /api/me token leaked in 0.3.2); skip 0-book search hits; retry name without Trilogy/Series; co-authors; downgrade name matches holding none of the identified books (`confirm`); clearer "numbers none of its books"; cache version 5.
+
 ## Risks
 - Catalog errors and alternate editions cause false gaps.
 - Hardcover API is beta.

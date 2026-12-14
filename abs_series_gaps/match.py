@@ -15,6 +15,8 @@ class Match:
     confident: bool
     how: str
     owned_ids: frozenset = frozenset()
+    # The series your identified books are in, when the match came from elsewhere.
+    voted: int = None
 
 
 def _identifier_match(series, client):
@@ -50,8 +52,16 @@ def _identifier_match(series, client):
     return best, confident, frozenset(owned_ids)
 
 
-def _same_author(name, author):
-    return bool(name and author) and normalize(name) == normalize(author)
+def _same_author(name, series):
+    """True if `name` is one of the series' authors (any book, any co-author)."""
+    return bool(name) and any(normalize(name) == normalize(a) for a in series.authors)
+
+
+def _without_suffix(name):
+    """ "Bridge Trilogy" -> "Bridge", keeping the original spelling; "" if nothing to strip."""
+    short = re.sub(r"(\s+(series|saga|trilogy|sequence|duology|quartet|cycle|novels|books))+\s*$", "",
+                   name or "", flags=re.IGNORECASE).strip()
+    return short if short and short != (name or "").strip() else ""
 
 
 def resolve(series, client, pinned=None):
@@ -68,28 +78,46 @@ def resolve(series, client, pinned=None):
     if by_id and confident:
         return Match(by_id, True, "identifier", owned_ids)
 
-    rows = [(row["id"], row.get("name"), (row.get("author") or {}).get("name"))
-            for row in client.series_by_name(series.name)]
-    for series_id, _, author in rows:
-        if _same_author(author, series.author):
-            return Match(series_id, True, "name+author", owned_ids)
+    rows, docs = [], []
+    # The name as given, then without "Trilogy"/"Series" etc. if that differs
+    # (Hardcover often has "Bridge" where ABS has "Bridge Trilogy").
+    for name in filter(None, (series.name, _without_suffix(series.name))):
+        rows += [(row["id"], row.get("name"), (row.get("author") or {}).get("name"))
+                 for row in client.series_by_name(name)]
+        for series_id, _, author in rows:
+            if _same_author(author, series):
+                return Match(series_id, True, "name+author", owned_ids, by_id)
 
-    docs = [(int(doc["id"]), doc.get("name"), doc.get("author_name"))
-            for doc in client.search_series(series.name)]
-    for series_id, name, author in docs:
-        if series_key(name) == series_key(series.name) and _same_author(author, series.author):
-            return Match(series_id, True, "search", owned_ids)
-    for series_id, name, author in rows + docs:
-        if words_within(name, series.name) and _same_author(author, series.author):
-            return Match(series_id, True, "near name+author", owned_ids)
+        docs += [(int(doc["id"]), doc.get("name"), doc.get("author_name"))
+                 for doc in client.search_series(name)]
+        for series_id, found, author in docs:
+            if series_key(found) == series_key(series.name) and _same_author(author, series):
+                return Match(series_id, True, "search", owned_ids, by_id)
+        for series_id, found, author in rows + docs:
+            if words_within(found, series.name) and _same_author(author, series):
+                return Match(series_id, True, "near name+author", owned_ids, by_id)
 
     # Everything below is a guess and is only reported for manual review.
     def plausible(author):
-        return not (author and series.author) or _same_author(author, series.author)
+        return not (author and series.authors) or _same_author(author, series)
 
     candidates = [sid for sid, _, author in rows + docs if plausible(author)]
     guess = by_id or (candidates[0] if candidates else None)
     return Match(guess, False, "guess", owned_ids) if guess else None
+
+
+def confirm(match, catalog_ids):
+    """Downgrade a name-based match that contains none of your identified books.
+
+    If Hardcover knows some of your books (by ASIN/ISBN) and the series found
+    by name has none of them, the name is a coincidence ("The Dune Sequence"):
+    report it for review, suggesting the series those books are actually in.
+    """
+    if not match.confident or match.how in ("pinned", "identifier") or not match.owned_ids:
+        return match
+    if match.owned_ids & set(catalog_ids):
+        return match
+    return Match(match.voted or match.series_id, False, "name, none of your books", match.owned_ids)
 
 
 def owned_positions(series):

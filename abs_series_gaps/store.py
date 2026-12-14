@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 # Bump when the shape of cached lookups changes; older entries are then dropped.
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 # Cached values that fail to decode are treated as missing and fetched again.
 DECODE_ERRORS = (ValueError, KeyError, TypeError)
 

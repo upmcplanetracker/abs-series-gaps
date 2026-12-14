@@ -1,11 +1,13 @@
 """One pass over every series, producing report lines."""
 
 import dataclasses
+import datetime
 import json
+import time
 
 from .hardcover import book_url, series_url
 from .http import ApiError
-from .match import Match, collection_book, find_missing, resolve
+from .match import Match, collection_book, confirm, find_missing, resolve
 from .models import CatalogBook
 from .text import normalize, title_key
 
@@ -18,6 +20,45 @@ MAX_FAILURES_IN_A_ROW = 5
 DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
 # Owned titles listed per series; the rest are counted.
 SHOWN_TITLES = 4
+# A progress line every this many series when nothing else was printed.
+PROGRESS_EVERY = 10
+
+
+def _duration(seconds):
+    """0:41, 12:05, 1:02:05."""
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60}:{rest % 60:02}"
+
+
+def _left(seconds):
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "under a minute left"
+    if minutes < 60:
+        return f"{minutes} min left"
+    return f"{minutes // 60} h {minutes % 60} min left"
+
+
+class Progress:
+    """Position, elapsed time and ETA ("12/287 · 0:41 elapsed · ETA 15:31, 9 min left").
+
+    The ETA assumes the remaining series take as long on average as those so
+    far; cached series are fast, so it settles once the uncached ones start.
+    """
+
+    def __init__(self, total, clock=time.monotonic, now=time.time):
+        self.total, self._clock, self._now = total, clock, now
+        self._start = clock()
+
+    def at(self, done):
+        elapsed = self._clock() - self._start
+        text = f"{done}/{self.total} · {_duration(elapsed)} elapsed"
+        if 0 < done < self.total:
+            remaining = elapsed / done * (self.total - done)
+            finish = datetime.datetime.fromtimestamp(self._now() + remaining).strftime("%H:%M")
+            text += f" · ETA {finish}, {_left(remaining)}"
+        return text
 
 LEGEND = ("Tags: [MISSING] released, not in your library ([MISSING] ... NEW = first seen this run); "
           "[SOON] announced; [CHECK] needs a decision from you; [ERROR] lookup failed. "
@@ -59,6 +100,13 @@ def _lookup(series, config, client, store):
         found = client.series_books(match.series_id)
         if found is None:
             return None
+        # A name match that holds none of your identified books is a coincidence: review it.
+        checked = confirm(match, [b.id for b in found["books"]])
+        if checked.series_id != match.series_id:
+            found = client.series_books(checked.series_id)
+            if found is None:
+                return None
+        match = checked
         return {
             "id": match.series_id, "confident": match.confident, "how": match.how,
             "owned_ids": sorted(match.owned_ids), "name": found["name"], "slug": found["slug"],
@@ -135,11 +183,15 @@ class Report:
     def __init__(self, emit, checks=None):
         self.emit = emit
         self.checks = checks
+        self.position = None  # callable set by run() for each series
+        self.blocks = 0
 
     def block(self, series, lines, found=None):
         """Emit one series block; returns its lines."""
         author = series.author or (found.author if found else "")
-        out = ["", f"== {series.name}{' · ' + author if author else ''}"]
+        where = f"   [{self.position()}]" if self.position else ""
+        out = ["", f"== {series.name}{' · ' + author if author else ''}{where}"]
+        self.blocks += 1
         other = sorted(n for n in series.abs_names if n != series.name)
         if other:
             out.append(f"   in ABS as: {'; '.join(other)}")
@@ -155,110 +207,125 @@ class Report:
         """A [CHECK] block; also queued for --review when a list was given."""
         out = self.block(series, lines, found)
         if self.checks is not None:
-            # The hint lines ("add this line to ...") are what review does for you.
+            # The hint lines ("add this line to ...") are what review does for you;
+            # the run position means nothing during review.
+            out[1] = out[1].split("   [", 1)[0]
             shown = [line for line in out[1:] if not line.startswith("             ")]
             self.checks.append(Check(series.name, shown, suggest))
 
 
-def run(series_list, config, client, store, today, emit, checks=None):
+def run(series_list, config, client, store, today, emit, checks=None, progress=None, clock=time.monotonic):
     """Check every series and emit results. Returns the number of failed series.
 
     Raises ApiError when the run cannot be trusted: bad credentials, exhausted
     quota, too many failures in a row, or no lookup succeeding at all. The
     caller then keeps the previous report and records nothing.
+
+    `progress` gets a log-only line every PROGRESS_EVERY series that printed
+    nothing; series blocks carry the same position in their header.
     """
     report = Report(emit, checks)
     emit(LEGEND)
+    todo = [s for s in series_list if not _ignored(config, s)]
+    tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
-    for series in series_list:
-        if _ignored(config, series):
-            continue
+    for series in todo:
         checked += 1
-        shared = _split_book(series)
-        if shared:
-            review += 1
-            report.check(series, [
-                f"   [CHECK]   all {len(series.books)} items are titled \"{shared}\": one book in parts, "
-                "or a wrong title in ABS, not a series",
-                f"             fix the series or titles in ABS, or {_hide(series)}",
-            ])
-            continue
+        blocks = report.blocks
+        # Evaluated when a block is printed, so elapsed includes this series' lookup.
+        report.position = lambda n=checked: tracker.at(n)
         try:
-            found = _lookup(series, config, client, store)
-        except ApiError as err:
-            if err.status in FATAL_STATUS:
-                raise
-            problem = str(err)
-        except DATA_ERRORS as err:
-            problem = f"unexpected data ({type(err).__name__}: {err})"
-        else:
-            problem = None
-        if problem:
-            failed += 1
-            in_a_row += 1
-            report.block(series, [f"   [ERROR]   lookup failed: {problem}"])
-            if in_a_row >= MAX_FAILURES_IN_A_ROW:
-                raise ApiError(f"stopping: {in_a_row} lookups in a row failed")
-            continue
-        in_a_row = 0
+            shared = _split_book(series)
+            if shared:
+                review += 1
+                report.check(series, [
+                    f"   [CHECK]   all {len(series.books)} items are titled \"{shared}\": one book in parts, "
+                    "or a wrong title in ABS, not a series",
+                    f"             fix the series or titles in ABS, or {_hide(series)}",
+                ])
+                continue
+            try:
+                found = _lookup(series, config, client, store)
+            except ApiError as err:
+                if err.status in FATAL_STATUS:
+                    raise
+                problem = str(err)
+            except DATA_ERRORS as err:
+                problem = f"unexpected data ({type(err).__name__}: {err})"
+            else:
+                problem = None
+            if problem:
+                failed += 1
+                in_a_row += 1
+                report.block(series, [f"   [ERROR]   lookup failed: {problem}"])
+                if in_a_row >= MAX_FAILURES_IN_A_ROW:
+                    raise ApiError(f"stopping: {in_a_row} lookups in a row failed")
+                continue
+            in_a_row = 0
 
-        if found is None:
-            review += 1
-            report.check(series, [
-                "   [CHECK]   no series by this name and author on Hardcover (a standalone book?)",
-                f"             to hide it, {_hide(series)}",
-            ])
-            continue
-        if not found.books:
-            review += 1
-            link = series_url(found.slug)
-            report.check(series, [
-                f"   [CHECK]   Hardcover series \"{found.name or found.match.series_id}\" has no numbered books"
-                f"{'  ' + link if link else ''}",
-                f"             if it is the wrong series, find the right one and {_pin_hint(series, 'ID')}",
-            ], found)
-            continue
-        if not found.match.confident:
-            review += 1
-            by = f" by {found.author}" if found.author else ""
-            link = series_url(found.slug)
-            report.check(series, [
-                f"   [CHECK]   unsure match: Hardcover \"{found.name}\"{by}{'  ' + link if link else ''}",
-                f"             if right, {_pin_hint(series, found.match.series_id)}",
-                f"             if not, {_hide(series)}",
-            ], found, suggest=found.match.series_id)
-            continue
+            if found is None:
+                review += 1
+                report.check(series, [
+                    "   [CHECK]   no series by this name and author on Hardcover (a standalone book?)",
+                    f"             to hide it, {_hide(series)}",
+                ])
+                continue
+            if not found.books:
+                review += 1
+                link = series_url(found.slug)
+                report.check(series, [
+                    f"   [CHECK]   Hardcover series \"{found.name or found.match.series_id}\" numbers none of "
+                    f"its books, so gaps can't be checked{'  ' + link if link else ''}",
+                    f"             to hide it, {_hide(series)}",
+                    f"             if it is the wrong series, find the right one and {_pin_hint(series, 'ID')}",
+                ], found)
+                continue
+            if not found.match.confident:
+                review += 1
+                by = f" by {found.author}" if found.author else ""
+                link = series_url(found.slug)
+                report.check(series, [
+                    f"   [CHECK]   unsure match: Hardcover \"{found.name}\"{by}{'  ' + link if link else ''}",
+                    f"             if right, {_pin_hint(series, found.match.series_id)}",
+                    f"             if not, {_hide(series)}",
+                ], found, suggest=found.match.series_id)
+                continue
 
-        released, upcoming = find_missing(
-            series, found.books, found.match.owned_ids, today, config.include_fractional
-        )
-        released = [b for b in released if b.id not in config.ignore_books]
-        upcoming = [b for b in upcoming if b.id not in config.ignore_books]
-        if not config.include_upcoming:
-            upcoming = []
+            released, upcoming = find_missing(
+                series, found.books, found.match.owned_ids, today, config.include_fractional
+            )
+            released = [b for b in released if b.id not in config.ignore_books]
+            upcoming = [b for b in upcoming if b.id not in config.ignore_books]
+            if not config.include_upcoming:
+                upcoming = []
 
-        omnibus = collection_book(series, found.books) if released else None
-        if omnibus:
-            review += 1
-            report.check(series, [
-                f"   [CHECK]   you have \"{omnibus.title}\" itself; Hardcover splits it into "
-                f"{len(found.books)} books, so it is probably a collection",
-                f"             to hide it, {_hide(series)}",
-            ], found)
-            continue
-        if not released and not upcoming:
-            complete += 1
-            continue
+            omnibus = collection_book(series, found.books) if released else None
+            if omnibus:
+                review += 1
+                report.check(series, [
+                    f"   [CHECK]   you have \"{omnibus.title}\" itself; Hardcover splits it into "
+                    f"{len(found.books)} books, so it is probably a collection",
+                    f"             to hide it, {_hide(series)}",
+                ], found)
+                continue
+            if not released and not upcoming:
+                complete += 1
+                continue
 
-        lines = []
-        for book in released:
-            new = store.mark_gap(book.id)
-            lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
-        lines += [_book_line("[SOON]", book) for book in upcoming]
-        with_missing += bool(released)
-        missing += len(released)
-        soon += len(upcoming)
-        report.block(series, lines, found)
+            lines = []
+            for book in released:
+                new = store.mark_gap(book.id)
+                lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
+            lines += [_book_line("[SOON]", book) for book in upcoming]
+            with_missing += bool(released)
+            missing += len(released)
+            soon += len(upcoming)
+            report.block(series, lines, found)
+
+        finally:
+            # Nothing printed for this series: a log-only progress line every PROGRESS_EVERY.
+            if progress and checked % PROGRESS_EVERY == 0 and report.blocks == blocks:
+                progress(f"-- {tracker.at(checked)}")
 
     emit("")
     emit(
