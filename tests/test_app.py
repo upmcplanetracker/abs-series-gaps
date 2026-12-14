@@ -1340,6 +1340,8 @@ class CalibreTests(unittest.TestCase):
                 self.assertEqual(cli.run_once(), 0)
                 report = (conf_dir / "report.txt").read_text()
                 self.assertIn(f"First run with Calibre {self.tmp.name}: no NEW markers this run", report)
+                self.assertIn("Audiobookshelf: 1 book in 1 series", report)
+                self.assertIn("Both sources merged: 4 series to check", report)
                 self.assertNotIn("  NEW", report)
                 self.assertEqual(cli.run_once(), 0)  # recorded: an ordinary run now
                 self.assertNotIn("First run with", (conf_dir / "report.txt").read_text())

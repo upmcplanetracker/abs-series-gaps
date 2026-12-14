@@ -6,6 +6,7 @@ Release notes for each tag are taken from the matching section below.
 
 - A Calibre library with no `metadata.db` (wrong mount or path) is skipped with a warning instead of stopping the service, as long as Audiobookshelf or another library is left. Calibre only with nothing found is still a configuration error.
 - Adding a source (Calibre to an ABS setup, or the reverse): each complete run records the sources it read. After a restart with a new source, loop mode runs at once instead of waiting for the schedule, and that run shows no `NEW` markers (`First run with Calibre /calibre`). Older cache files count as ABS only. No cache reset needed: series whose books changed are looked up again anyway.
+- After reading Audiobookshelf the log says how much it found (`Audiobookshelf: 287 books in 21 series`); with both sources also `Both sources merged: N series to check`.
 - With both sources, the `have:` line shows where each copy is: `#2 Idoru (ABS audio + Calibre ebook)`.
 
 ## 0.4.0

@@ -134,7 +134,11 @@ Every run starts by checking each source and Hardcover, before reading the libra
 Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
 Calibre library /calibre: 412 books in 96 series
 Hardcover: key OK (user rickined)
+Audiobookshelf: 287 books in 21 series
+Both sources merged: 112 series to check
 ```
+
+The Audiobookshelf count comes after the check, once the library has been read. Counts are books that belong to a series; standalone books aren't read.
 
 - A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names the setting. A `CALIBRE_LIBRARY` with no `metadata.db` only warns, unless it was the only source. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
 - An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.

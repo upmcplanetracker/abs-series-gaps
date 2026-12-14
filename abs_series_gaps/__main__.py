@@ -145,13 +145,6 @@ def _locked_run(config, interactive=False):
 
     try:
         emit(f"Run started {stamp()} (abs-series-gaps {__version__})")
-        sources = active_sources(config)
-        before = Store.last_sources(config.directory / "cache.db")
-        added = sources - before if before is not None else set()
-        if added:
-            # A whole library appearing would mark every one of its gaps NEW.
-            store.first_run = True
-            emit(f"First run with {_describe(added)}: no NEW markers this run")
         client = Hardcover(config.hardcover_token)
         try:
             for line in preflight.check(config, client):
@@ -159,11 +152,22 @@ def _locked_run(config, interactive=False):
         except preflight.KeyProblem as err:
             print(f"{stamp()} configuration error: {err}", file=sys.stderr)
             return 2
-        series = merge(
-            abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
-            if config.uses_abs else [],
-            calibre_source.fetch_series(config.calibre_libraries or []),
-        )
+        sources = active_sources(config)
+        before = Store.last_sources(config.directory / "cache.db")
+        added = sources - before if before is not None else set()
+        if added:
+            # A whole library appearing would mark every one of its gaps NEW.
+            store.first_run = True
+            emit(f"First run with {_describe(added)}: no NEW markers this run")
+        from_abs = (abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
+                    if config.uses_abs else [])
+        if config.uses_abs:
+            # Known only now: the key check above doesn't read the library.
+            books = sum(len(s.books) for s in from_abs)
+            emit(f"Audiobookshelf: {books} book{'s' * (books != 1)} in {len(from_abs)} series")
+        series = merge(from_abs, calibre_source.fetch_series(config.calibre_libraries or []))
+        if config.uses_abs and config.calibre_libraries:
+            emit(f"Both sources merged: {len(series)} series to check")
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,
