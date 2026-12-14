@@ -142,7 +142,7 @@ class RunTests(unittest.TestCase):
         store.close()
         self.assertEqual(failed, 0)  # garbage parses to an empty catalog: reported, not fatal
         self.assertIn("== Bad · A. Writer", lines)
-        self.assertIn("   [CHECK]   not found on Hardcover", lines)
+        self.assertIn('   [CHECK]   Hardcover series "99" has no numbered books', lines)
         self.assertTrue(any(line.startswith("   [MISSING] #2 Two") for line in lines))
 
     def test_unexpected_exception_is_a_series_error(self):
@@ -183,6 +183,20 @@ class RunTests(unittest.TestCase):
         self.assertEqual(conf.libraries, ["Audio", "Ebooks"])
         self.assertFalse(conf.include_upcoming)
         self.assertEqual(settings(CACHE_DAYS="").cache_days, 7)
+
+    def test_list_files(self):
+        d = Path(self.tmp.name)
+        (d / "ignore-series.txt").write_text(
+            "\ufeff# comment\nA Series, With Commas\n\n  \"Quoted\" Name  \n", encoding="utf-8")
+        (d / "ignore-books.txt").write_text("430559  # A Court of Splintered Harmony\n# 1\n2472931\n")
+        (d / "pins.txt").write_text("DUNE: The Schools of Dune Trilogy = 50902\nOther=1  # was 2\n")
+        conf = settings(CONFIG_DIR=self.tmp.name, IGNORE_BOOKS="5", PINS="Other=2;Env Only=3")
+        self.assertEqual(conf.ignore_series, {"series with commas", "quoted name"})
+        self.assertEqual(conf.ignore_books, {5, 430559, 2472931})
+        self.assertEqual(conf.pins, {"dune the schools of dune trilogy": 50902, "other": 1, "env only": 3})
+        (d / "pins.txt").write_text("No id here\n")
+        with self.assertRaises(ValueError):
+            settings(CONFIG_DIR=self.tmp.name)
 
     def test_bad_values_are_rejected(self):
         for bad in ({"PINS": "NoId"}, {"IGNORE_BOOKS": "x"}, {"INCLUDE_UPCOMING": "maybe"},
@@ -286,6 +300,25 @@ class HttpTests(unittest.TestCase):
                     self.assertRaises(http.ApiError):
                 http.request_json("http://x", "t", sleep=waits.append)
             self.assertEqual(waits, [1, 2, 4])
+
+    def test_debug_logs_requests_and_replies_without_token(self):
+        class Reply:
+            status = 200
+            def read(self):
+                return b'{"data": {"me": [{"username": "x"}]}}' + b" " * 5000
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+        logged = []
+        with mock.patch.object(http, "DEBUG", True), \
+                mock.patch("urllib.request.urlopen", return_value=Reply()), \
+                mock.patch("builtins.print", lambda *a, **k: logged.append(" ".join(map(str, a)))):
+            http.request_json("https://api.example/graphql", "SECRET-TOKEN", {"query": "{ me { username } }"})
+        self.assertTrue(logged[0].startswith("debug: POST https://api.example/graphql {\"query\""))
+        self.assertTrue(logged[1].startswith('debug: <- 200 {"data"'))
+        self.assertIn("chars)", logged[1])
+        self.assertFalse(any("SECRET-TOKEN" in line for line in logged))
 
     def test_unreadable_error_body(self):
         error = urllib.error.HTTPError("u", 404, "gone", Message(), mock.Mock())
@@ -453,8 +486,8 @@ class ReadableReportTests(unittest.TestCase):
         lines = self.once([owned("Different", asin="B000000001")])
         self.assertIn('   [CHECK]   unsure match: Hardcover "Saga of Tests" by A. Writer'
                       "  https://hardcover.app/series/saga-of-tests", lines)
-        self.assertIn("             if right, add to PINS: Different=7", lines)
-        self.assertIn("Different=7", "".join(lines))
+        self.assertIn("             if right, add this line to pins.txt: Different = 7", lines)
+        self.assertIn("             if not, add this line to ignore-series.txt: Different", lines)
 
     def test_pin_and_ignore_accept_abs_name(self):
         series = owned("Different")
@@ -485,6 +518,140 @@ class ReadableReportTests(unittest.TestCase):
         with mock.patch.object(sys.modules[__name__], "CATALOG", CATALOG + [extra]):
             lines = self.once([owned("Saga of Tests", asin="B000000001")], CACHE_DAYS="0")
         self.assertIn("   [MISSING] #6 Six (2005-01-01) [60]  NEW  https://hardcover.app/books/b60", lines)
+
+
+class SecondRunTests(unittest.TestCase):
+    """Cases from the second real run (0.3.1, Dec 2026)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def once(self, series_list, post=fake_post, **cfg):
+        conf = settings(CONFIG_DIR=self.tmp.name, **cfg)
+        store = Store(Path(self.tmp.name) / "cache.db", conf.cache_days)
+        lines = []
+        hc = client(post)
+        try:
+            run(series_list, conf, hc, store, "2026-01-01", lines.append)
+        finally:
+            store.close()
+        return lines, hc.requests
+
+    def test_folder_titles_give_title_and_number(self):
+        from abs_series_gaps.text import clean_title
+        self.assertEqual(clean_title("Bridge, Book 2 - Idoru"), ("Idoru", "2"))
+        self.assertEqual(clean_title("William Gibson - Bridge 1 - Virtual Light"), ("Virtual Light", "1"))
+        self.assertEqual(clean_title("2019 - Golden State"), ("Golden State", ""))
+        self.assertEqual(clean_title("4| The Breathing Method"), ("The Breathing Method", ""))
+        self.assertEqual(clean_title("Time Enough for Love - Part 1"), ("Time Enough for Love - Part 1", ""))
+        item = {"media": {"metadata": {"title": "Bridge, Book 2 - Idoru", "seriesName": "Bridge"}}}
+        self.assertEqual(abs_source.to_owned(item, "Bridge").sequence, "2")
+
+    def test_suffix_variants_merge_into_one_series(self):
+        def get(url, token):
+            if url.endswith("/api/libraries"):
+                return {"libraries": [{"id": "a", "name": "Audio", "mediaType": "book"}]}
+            def item(i, name, title):
+                return {"id": i, "media": {"metadata": {"title": title, "seriesName": name,
+                                                        "authorName": "William Gibson"}}}
+            return {"total": 2, "results": [
+                {"id": "s1", "name": "William Gibson-Sprawl[1-3]", "books": [item("i1", "x", "Count Zero")]},
+                {"id": "s2", "name": "Sprawl Trilogy Series", "books": [item("i2", "Sprawl Trilogy Series #1",
+                                                                             "Neuromancer")]}]}
+        series = abs_source.fetch_series("http://abs", "k", get=get)
+        self.assertEqual(len(series), 1)
+        self.assertEqual(sorted(b.title for b in series[0].books), ["Count Zero", "Neuromancer"])
+
+    def test_one_book_in_parts_needs_no_lookup(self):
+        series = Series("The Stand", [OwnedBook("The Stand", str(n), author="Stephen King") for n in (1, 2, 3)])
+        lines, requests = self.once([series])
+        self.assertEqual(requests, 0)
+        self.assertIn("   have: #1 The Stand, #2 The Stand, #3 The Stand", lines)
+        self.assertTrue(any('all 3 items are titled "The Stand"' in line for line in lines))
+        series = Series("Four Past Midnight", [OwnedBook("Four Past Midnight", author="Stephen King")] * 4)
+        lines, _ = self.once([series])
+        self.assertIn("   have: Four Past Midnight ×4", lines)
+
+    def test_guess_by_another_author_is_dropped(self):
+        def post(url, token, body):
+            if "query SearchSeries" in body["query"]:
+                hit = {"document": {"id": "160275", "name": "Golden State Treasure", "author_name": "Mary Connealy"}}
+                return {"data": {"search": {"results": {"hits": [hit]}}}}
+            if "query Editions" in body["query"]:
+                return {"data": {"editions": []}}
+            return fake_post(url, token, body)
+        series = Series("Golden State", [OwnedBook("Golden State", author="Ben H. Winters")])
+        lines, _ = self.once([series], post)
+        self.assertFalse(any("Mary Connealy" in line for line in lines))
+        self.assertTrue(any("no series by this name and author" in line for line in lines))
+
+    def test_near_name_with_same_author_is_confident(self):
+        def post(url, token, body):
+            if "query SearchSeries" in body["query"]:
+                hit = {"document": {"id": "7", "name": "Heinlein's Juveniles", "author_name": "Robert A. Heinlein"}}
+                return {"data": {"search": {"results": {"hits": [hit]}}}}
+            if "query Editions" in body["query"]:
+                return {"data": {"editions": []}}
+            return fake_post(url, token, body)
+        series = Series("Juveniles", [OwnedBook("One", "1", author="Robert A. Heinlein")])
+        self.assertEqual(resolve(series, client(post)).how, "near name+author")
+        lines, _ = self.once([series], post)
+        self.assertTrue(any(line.startswith("   [MISSING] #2 Two") for line in lines))
+
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def checks(self):
+        from abs_series_gaps.run import Report
+        checks = []
+        report = Report(lambda line: None, checks)
+        report.check(Series("Juveniles", [OwnedBook("One", "1", author="R")]),
+                     ["   [CHECK]   unsure match", "             if right, add this line ..."], suggest=75924)
+        report.check(Series("Golden State", [OwnedBook("Golden State", author="B")]), ["   [CHECK]   none"])
+        report.check(Series("Dune: Schools", [OwnedBook("Mentats", "2", author="K")]), ["   [CHECK]   unsure"])
+        report.check(Series("Other", []), ["   [CHECK]   x"])
+        return checks
+
+    def go(self, answers):
+        from abs_series_gaps.review import review
+        said = []
+        feed = iter(answers)
+        result = review(self.checks(), self.dir, client(), ask=lambda prompt: next(feed), say=said.append)
+        return result, said
+
+    def test_pin_ignore_enter_and_quit(self):
+        (self.dir / "pins.txt").write_text("Existing = 1")  # no trailing newline
+        result, said = self.go(["p", "i", "e", "7", "y", "q"])
+        self.assertEqual(result, (2, 1))
+        self.assertEqual((self.dir / "pins.txt").read_text(),
+                         "Existing = 1\nJuveniles = 75924\nDune: Schools = 7\n")
+        self.assertEqual((self.dir / "ignore-series.txt").read_text(), "Golden State\n")
+        self.assertIn('   7 is "Saga of Tests" by A. Writer, 7 numbered books', said)
+        self.assertFalse(any("add this line" in line for line in said))
+        conf = settings(CONFIG_DIR=self.tmp.name)
+        self.assertEqual(conf.pins["juveniles"], 75924)
+        self.assertIn("golden state", conf.ignore_series)
+
+    def test_ctrl_c_or_ctrl_d_stops_quietly(self):
+        for stop in (KeyboardInterrupt, EOFError):
+            said = []
+            with self.subTest(stop.__name__), \
+                    mock.patch.object(cli.review_module, "review", side_effect=stop), \
+                    mock.patch("builtins.print", lambda *a, said=said, **k: said.append(" ".join(map(str, a)))):
+                cli._review(self.checks(), self.dir, client())
+            self.assertIn("\nReview stopped.", said)
+
+    def test_enter_skips_and_bad_input_asks_again(self):
+        result, _ = self.go(["", "x", "p", "", "e", "abc", "s", ""])
+        self.assertEqual(result, (0, 0))
+        self.assertFalse((self.dir / "pins.txt").exists())
+
 
 
 class RunOnceTests(unittest.TestCase):
@@ -595,6 +762,16 @@ class ScheduleTests(unittest.TestCase):
         self.record_run(1_000_000)
         self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 3600), (2, [4 * 3600]))
 
+    def test_run_on_start_skips_the_wait(self):
+        self.record_run(1_000_000)
+        env = {"RUN_INTERVAL_HOURS": "5", "CONFIG_DIR": self.tmp.name, "RUN_ON_START": "true"}
+        waits = []
+        with mock.patch.object(cli, "run_once", side_effect=[2]), mock.patch("builtins.print"):
+            self.assertEqual(cli.main(env, waits.append, lambda: 1_000_000 + 3600), 2)
+        self.assertEqual(waits, [])
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({**env, "RUN_ON_START": "sometimes"}), 2)
+
     def test_restart_after_interval_runs_now(self):
         self.record_run(1_000_000)
         self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 6 * 3600), (2, []))
@@ -615,10 +792,12 @@ class ScheduleTests(unittest.TestCase):
         with mock.patch.object(cli, "run_once", return_value=0) as once, mock.patch("builtins.print"):
             self.assertEqual(cli.main({"RUN_INTERVAL_HOURS": "24", "CONFIG_DIR": self.tmp.name},
                                       waits.append, argv=["--fresh"]), 0)
-        once.assert_called_once_with(fresh=True)
+        once.assert_called_once_with(fresh=True, interactive=False)
         self.assertEqual(waits, [])
         with mock.patch("builtins.print"):
             self.assertEqual(cli.main({}, argv=["--bogus"]), 2)
+        with mock.patch("builtins.print"), mock.patch("sys.stdin.isatty", return_value=False):
+            self.assertEqual(cli.main({}, argv=["--review"]), 2)
 
     def test_bad_interval(self):
         for bad in ("1h", "²", "9999999999"):

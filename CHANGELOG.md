@@ -2,6 +2,22 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.3.2
+
+Upgrading: the first run looks every series up on Hardcover again (matching changed).
+
+- `RUN_ON_START=true` runs as soon as the container starts, instead of waiting for the rest of the interval since the last complete run. Default `false`.
+- `DEBUG=true` logs every API request and raw reply (shortened, never the keys).
+- ABS series that differ only by words like "Trilogy" or "Series" are merged (`Sprawl` and `Sprawl Trilogy Series`).
+- Folder-style titles are cleaned and their number used when ABS has none (`Bridge, Book 2 - Idoru` is #2 *Idoru*).
+- A series whose items all share one title (a book split into parts, or a narrator in the title field) is reported as such without a Hardcover lookup; repeated titles show once with `×N`.
+- A Hardcover series with the same author and a name containing yours (or contained in it) is a confident match (`Juveniles` / `Heinlein's Juveniles`).
+- Guesses by a different author are no longer offered (`Golden State` by Ben H. Winters is not Mary Connealy's *Golden State Treasure*).
+- List files in the config folder: `ignore-series.txt`, `ignore-books.txt`, `pins.txt`, one entry per line (no quoting or `;`), read every run. Environment variables still work and are combined.
+- `--review`: after a run, go through each `[CHECK]` and pin, enter another ID, ignore or skip; answers are saved to the list files.
+- `[CHECK]` hints name the line to add to the list files.
+- `[CHECK]` now separates "no series by this name and author" from "matched series has no numbered books".
+
 ## 0.3.1
 
 Same features as 0.3.0, which has no image: its publish run failed while signing, and its release cannot be changed.

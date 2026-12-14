@@ -7,7 +7,7 @@ from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, find_missing, resolve
 from .models import CatalogBook
-from .text import normalize
+from .text import normalize, title_key
 
 # Errors that are about the credentials or quota, not the series: stop the run.
 FATAL_STATUS = (401, 403, 429)
@@ -20,7 +20,8 @@ DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
 SHOWN_TITLES = 4
 
 LEGEND = ("Tags: [MISSING] released, not in your library ([MISSING] ... NEW = first seen this run); "
-          "[SOON] announced; [CHECK] needs a decision from you; [ERROR] lookup failed")
+          "[SOON] announced; [CHECK] needs a decision from you; [ERROR] lookup failed. "
+          "Lists: ignore-series.txt, ignore-books.txt, pins.txt in the config folder")
 
 
 @dataclasses.dataclass
@@ -83,10 +84,25 @@ def _have(series):
         except ValueError:
             return (1, 0.0, book.title)
 
-    books = sorted(series.books, key=order)
-    shown = [f"#{b.sequence} {b.title}" if b.sequence else b.title for b in books[:SHOWN_TITLES]]
-    more = f" (+{len(books) - SHOWN_TITLES} more)" if len(books) > SHOWN_TITLES else ""
+    # Items with the same number and title (a book split into parts) are shown once, ×N.
+    counts = {}
+    for book in sorted(series.books, key=order):
+        label = f"#{book.sequence} {book.title}" if book.sequence else book.title
+        counts[label] = counts.get(label, 0) + 1
+    labels = [f"{label} ×{n}" if n > 1 else label for label, n in counts.items()]
+    shown = labels[:SHOWN_TITLES]
+    more = f" (+{len(labels) - SHOWN_TITLES} more)" if len(labels) > SHOWN_TITLES else ""
     return f"   have: {', '.join(shown)}{more}" if shown else "   have: nothing listed"
+
+
+def _split_book(series):
+    """The one title shared by all of several items, or None.
+
+    That is one book split into parts in ABS (or a title field holding a
+    narrator), not a series; looking it up would only produce noise.
+    """
+    titles = {title_key(b.title) for b in series.books}
+    return series.books[0].title if len(series.books) > 1 and len(titles) == 1 else None
 
 
 def _book_line(tag, book, suffix=""):
@@ -96,40 +112,77 @@ def _book_line(tag, book, suffix=""):
     return f"   {tag:<9} #{book.position:g} {book.title}{date} [{book.id}]{suffix}{'  ' + link if link else ''}"
 
 
+def _hide(series):
+    return f"add this line to ignore-series.txt: {series.name}"
+
+
+def _pin_hint(series, series_id):
+    return f"add this line to pins.txt: {series.name} = {series_id}"
+
+
+@dataclasses.dataclass
+class Check:
+    """A [CHECK] block, kept for --review: what was shown and the suggested pin, if any."""
+
+    series: str
+    lines: list
+    suggest: int = None
+
+
 class Report:
     """Collects one block per series that needs attention."""
 
-    def __init__(self, emit):
+    def __init__(self, emit, checks=None):
         self.emit = emit
+        self.checks = checks
 
     def block(self, series, lines, found=None):
+        """Emit one series block; returns its lines."""
         author = series.author or (found.author if found else "")
-        self.emit("")
-        self.emit(f"== {series.name}{' · ' + author if author else ''}")
+        out = ["", f"== {series.name}{' · ' + author if author else ''}"]
         other = sorted(n for n in series.abs_names if n != series.name)
         if other:
-            self.emit(f"   in ABS as: {'; '.join(other)}")
-        self.emit(_have(series))
+            out.append(f"   in ABS as: {'; '.join(other)}")
+        out.append(_have(series))
         if found and found.match.confident and series_url(found.slug):
-            self.emit(f"   Hardcover: {found.name}  {series_url(found.slug)}")
-        for line in lines:
+            out.append(f"   Hardcover: {found.name}  {series_url(found.slug)}")
+        out += lines
+        for line in out:
             self.emit(line)
+        return out
+
+    def check(self, series, lines, found=None, suggest=None):
+        """A [CHECK] block; also queued for --review when a list was given."""
+        out = self.block(series, lines, found)
+        if self.checks is not None:
+            # The hint lines ("add this line to ...") are what review does for you.
+            shown = [line for line in out[1:] if not line.startswith("             ")]
+            self.checks.append(Check(series.name, shown, suggest))
 
 
-def run(series_list, config, client, store, today, emit):
+def run(series_list, config, client, store, today, emit, checks=None):
     """Check every series and emit results. Returns the number of failed series.
 
     Raises ApiError when the run cannot be trusted: bad credentials, exhausted
     quota, too many failures in a row, or no lookup succeeding at all. The
     caller then keeps the previous report and records nothing.
     """
-    report = Report(emit)
+    report = Report(emit, checks)
     emit(LEGEND)
     checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
     for series in series_list:
         if _ignored(config, series):
             continue
         checked += 1
+        shared = _split_book(series)
+        if shared:
+            review += 1
+            report.check(series, [
+                f"   [CHECK]   all {len(series.books)} items are titled \"{shared}\": one book in parts, "
+                "or a wrong title in ABS, not a series",
+                f"             fix the series or titles in ABS, or {_hide(series)}",
+            ])
+            continue
         try:
             found = _lookup(series, config, client, store)
         except ApiError as err:
@@ -149,22 +202,31 @@ def run(series_list, config, client, store, today, emit):
             continue
         in_a_row = 0
 
-        if found is None or not found.books:
+        if found is None:
             review += 1
-            report.block(series, [
-                "   [CHECK]   not found on Hardcover",
-                f"             to hide it, add to IGNORE_SERIES: {series.name}",
+            report.check(series, [
+                "   [CHECK]   no series by this name and author on Hardcover (a standalone book?)",
+                f"             to hide it, {_hide(series)}",
             ])
+            continue
+        if not found.books:
+            review += 1
+            link = series_url(found.slug)
+            report.check(series, [
+                f"   [CHECK]   Hardcover series \"{found.name or found.match.series_id}\" has no numbered books"
+                f"{'  ' + link if link else ''}",
+                f"             if it is the wrong series, find the right one and {_pin_hint(series, 'ID')}",
+            ], found)
             continue
         if not found.match.confident:
             review += 1
             by = f" by {found.author}" if found.author else ""
             link = series_url(found.slug)
-            report.block(series, [
+            report.check(series, [
                 f"   [CHECK]   unsure match: Hardcover \"{found.name}\"{by}{'  ' + link if link else ''}",
-                f"             if right, add to PINS: {series.name}={found.match.series_id}",
-                f"             if not, add to IGNORE_SERIES: {series.name}",
-            ], found)
+                f"             if right, {_pin_hint(series, found.match.series_id)}",
+                f"             if not, {_hide(series)}",
+            ], found, suggest=found.match.series_id)
             continue
 
         released, upcoming = find_missing(
@@ -178,10 +240,10 @@ def run(series_list, config, client, store, today, emit):
         omnibus = collection_book(series, found.books) if released else None
         if omnibus:
             review += 1
-            report.block(series, [
+            report.check(series, [
                 f"   [CHECK]   you have \"{omnibus.title}\" itself; Hardcover splits it into "
                 f"{len(found.books)} books, so it is probably a collection",
-                f"             to hide it, add to IGNORE_SERIES: {series.name}",
+                f"             to hide it, {_hide(series)}",
             ], found)
             continue
         if not released and not upcoming:

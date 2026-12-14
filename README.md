@@ -12,7 +12,7 @@ Lists books you are missing from series you partly own in [Audiobookshelf](https
 == Four Past Midnight · Stephen King
    have: Four Past Midnight
    [CHECK]   you have "Four Past Midnight" itself; Hardcover splits it into 4 books, so it is probably a collection
-             to hide it, add to IGNORE_SERIES: Four Past Midnight
+             to hide it, add this line to ignore-series.txt: Four Past Midnight
 ```
 
 Needs Audiobookshelf 2.26.0 or later and a free [Hardcover](https://hardcover.app) account.

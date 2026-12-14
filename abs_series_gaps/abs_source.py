@@ -5,7 +5,7 @@ import sys
 
 from .http import expect, request_json
 from .models import OwnedBook, Series
-from .text import clean_series_name, normalize
+from .text import clean_series_name, clean_title, series_key
 
 PAGE_SIZE = 100
 
@@ -23,12 +23,16 @@ def sequence_from(series_name_field, series_name):
 def to_owned(item, series_name):
     """Convert a minified ABS library item into an OwnedBook."""
     meta = (item.get("media") or {}).get("metadata") or {}
+    author = meta.get("authorName") or ""
+    # Folder-style titles ("Bridge, Book 2 - Idoru") lose their prefix; its number
+    # is used when ABS has no sequence.
+    title, number = clean_title(meta.get("title") or "", author.split(",")[0].strip())
     return OwnedBook(
-        title=meta.get("title") or "",
-        sequence=sequence_from(meta.get("seriesName"), series_name),
+        title=title,
+        sequence=sequence_from(meta.get("seriesName"), series_name) or number,
         asin=(meta.get("asin") or "").strip().upper(),
         isbn=re.sub(r"[^0-9Xx]", "", meta.get("isbn") or "").upper(),
-        author=meta.get("authorName") or "",
+        author=author,
     )
 
 
@@ -89,7 +93,8 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
             owned = [to_owned(item, raw["name"]) for item in items]
             author = Series(raw["name"], owned).author
             name = clean_series_name(raw["name"], author)
-            key = normalize(name)
+            # series_key, so "Sprawl" and "Sprawl Trilogy Series" become one series.
+            key = series_key(name)
             series = merged.setdefault(key, Series(name))
             series.abs_names.add(raw["name"])
             seen_items = item_ids.setdefault(key, set())

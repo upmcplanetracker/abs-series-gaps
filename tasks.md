@@ -9,4 +9,7 @@
 - [x] Verify against live ABS (first run Dec 2026)
 - [x] Readable report: blocks, [MISSING], links, name cleaning, collection check
 - [x] Release prep 0.3.0: version check, changelog/release, User-Agent, signing + attestations, ruff, issue form, Unraid, docs
-- [ ] Run 0.3.1 image against the real library; check Gibson/Dune matches and links (owner)
+- [x] RUN_ON_START env flag (0.3.2)
+- [x] Second-run fixes + DEBUG (0.3.2)
+- [x] List files + --review (0.3.2)
+- [ ] Run 0.3.2 image against the real library; check Gibson/Dune matches and links (owner)

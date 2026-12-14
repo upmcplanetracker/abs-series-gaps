@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -16,6 +17,18 @@ USER_AGENT = f"abs-series-gaps/{__version__} (+{HOMEPAGE})"
 # reset connections, TLS errors and timeouts (OSError), truncated or garbled
 # HTTP (HTTPException), and bodies that are not UTF-8 JSON (ValueError).
 TRANSIENT = (OSError, http.client.HTTPException, ValueError)
+
+
+# Set by DEBUG=true: every request and raw reply goes to stderr, without credentials.
+DEBUG = False
+# Replies are cut here; ABS series pages can be megabytes.
+DEBUG_LIMIT = 4000
+
+
+def _debug(message):
+    if DEBUG:
+        text = message if len(message) <= DEBUG_LIMIT else message[:DEBUG_LIMIT] + f" ... ({len(message)} chars)"
+        print(f"debug: {text}", file=sys.stderr, flush=True)
 
 
 class ApiError(Exception):
@@ -47,12 +60,19 @@ def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep)
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers)
         wait = 2 ** attempt
+        # The URL and body only; the Authorization header is never logged.
+        _debug(f"{'POST' if body is not None else 'GET'} {url}"
+               + (f" {json.dumps(body, ensure_ascii=False)}" if body is not None else ""))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.load(resp)
+                raw = resp.read()
+                _debug(f"<- {resp.status} {raw.decode(errors='replace')}")
+                return json.loads(raw)
         except urllib.error.HTTPError as err:
             # The body names the problem, e.g. which Hardcover scope is missing.
-            error = ApiError(f"HTTP {err.code} from {url} {_error_body(err)}".rstrip(), err.code)
+            detail = _error_body(err)
+            _debug(f"<- {err.code} {detail}")
+            error = ApiError(f"HTTP {err.code} from {url} {detail}".rstrip(), err.code)
             if err.code == 429:
                 after = ((err.headers and err.headers.get("Retry-After")) or "").strip()
                 wait = int(after) if after.isdecimal() else 60
