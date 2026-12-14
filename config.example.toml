@@ -1,9 +1,0 @@
-# Copy to ~/abs-series-gaps/config.toml. Every key is optional.
-libraries = []            # ABS book library names; empty = all
-ignore_series = []        # ["Series Name"]
-ignore_books = []         # Hardcover book IDs shown in [brackets] in the report
-include_fractional = false  # prequels (#0) and novellas (#1.5)
-include_upcoming = true     # [SOON] lines
-cache_days = 7
-
-[pins]                    # "ABS series name" = Hardcover series ID

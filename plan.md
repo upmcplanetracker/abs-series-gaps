@@ -3,7 +3,7 @@
 One-shot CLI: list books missing from series partly owned in Audiobookshelf.
 
 ## Scope
-- In: ABS book libraries (audio and ebook), Hardcover catalog, log + report.txt, cache, ignore/pin config, one-shot or built-in interval.
+- In: ABS book libraries (audio and ebook), Hardcover catalog, log + report.txt, cache, ignore/pin settings via environment only, one-shot or built-in interval.
 - Out: web UI, Calibre, downloading, notifications, per-format gaps.
 
 ## Flow
