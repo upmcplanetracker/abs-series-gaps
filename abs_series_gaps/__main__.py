@@ -1,8 +1,9 @@
 """Command-line entry point: run once, or repeat every RUN_INTERVAL_HOURS.
 
 Options (for one-off runs next to the service, e.g. via `podman exec`):
-  --once   run a single pass now, whatever RUN_INTERVAL_HOURS says
-  --fresh  delete cache.db first (Hardcover lookups and NEW history), then run once
+  --once    run a single pass now, whatever RUN_INTERVAL_HOURS says
+  --fresh   delete cache.db first (Hardcover lookups and NEW history), then run once
+  --review  run once, then go through each [CHECK] and save pins or ignores (needs -it)
 """
 
 import datetime
@@ -16,8 +17,9 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import abs_source, config as config_module
+from . import abs_source, config as config_module, review as review_module
 from .hardcover import Hardcover
+from . import http as http_module
 from .http import ApiError
 from .run import run
 from .store import Store
@@ -71,7 +73,7 @@ def _write_report(path, lines):
         os.close(directory)
 
 
-USAGE = "usage: python -m abs_series_gaps [--once] [--fresh]"
+USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review]"
 DB_FILES = ("cache.db", "cache.db-journal", "cache.db-wal", "cache.db-shm")
 
 
@@ -82,7 +84,7 @@ def _delete_database(directory):
     print(f"{stamp()} fresh run: deleted {directory / 'cache.db'}", flush=True)
 
 
-def run_once(fresh=False):
+def run_once(fresh=False, interactive=False):
     """One full pass. Exit codes: 0 ok, 1 run incomplete or skipped, 2 configuration error.
 
     `fresh` deletes the database first, under the lock so a running service is not hit.
@@ -104,12 +106,12 @@ def run_once(fresh=False):
             except OSError as err:
                 print(f"{stamp()} configuration error: cannot delete cache.db: {err}", file=sys.stderr)
                 return 2
-        return _locked_run(config)
+        return _locked_run(config, interactive)
     finally:
         lock.close()
 
 
-def _locked_run(config):
+def _locked_run(config, interactive=False):
     try:
         store = Store.open(config.directory / "cache.db", config.cache_days,
                            lambda message: print(message, file=sys.stderr))
@@ -119,7 +121,7 @@ def _locked_run(config):
     if (config.directory / "config.toml").exists():
         print("warning: config.toml is no longer read; use environment variables", file=sys.stderr)
 
-    lines = []
+    lines, checks = [], []
 
     def emit(line):
         print(line, flush=True)
@@ -128,9 +130,10 @@ def _locked_run(config):
     try:
         emit(f"Run started {stamp()}")
         series = abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
+        client = Hardcover(config.hardcover_token)
         failed = run(
-            series, config, Hardcover(config.hardcover_token), store,
-            datetime.date.today().isoformat(), emit,
+            series, config, client, store,
+            datetime.date.today().isoformat(), emit, checks,
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report
@@ -138,6 +141,8 @@ def _locked_run(config):
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
         store.finish()
+        if interactive:
+            _review(checks, config.directory, client)
     except (ApiError, ValueError, OSError, sqlite3.Error) as err:
         print(f"{stamp()} run aborted: {err}", file=sys.stderr)
         return 1
@@ -148,6 +153,23 @@ def _locked_run(config):
     finally:
         store.close()
     return 1 if failed else 0
+
+
+def _review(checks, directory, client):
+    """Interactive pass over [CHECK] results; Q, Ctrl+D or Ctrl+C ends it early."""
+    if not checks:
+        print("\nNothing to review.", flush=True)
+        return
+    print(f"\nReview: {len(checks)} series need a decision. Enter skips.", flush=True)
+    try:
+        pinned, ignored = review_module.review(checks, directory, client)
+    except (EOFError, KeyboardInterrupt):
+        # Ctrl+D / Ctrl+C: what was saved so far stays saved.
+        print("\nReview stopped.", flush=True)
+        return
+    if pinned is not None:
+        print(f"\nSaved {pinned} pins and {ignored} ignored series; they apply from the next run "
+              "(run --once to see them now).", flush=True)
 
 
 def _first_wait(env, hours, clock):
@@ -172,8 +194,12 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     unless RUN_ON_START is true.
     """
     options = set(argv)
-    if options - {"--once", "--fresh"}:
+    if options - {"--once", "--fresh", "--review"}:
         print(USAGE, file=sys.stderr)
+        return 2
+    if "--review" in options and not sys.stdin.isatty():
+        print("--review needs a terminal: podman exec -it CONTAINER python -m abs_series_gaps --review",
+              file=sys.stderr)
         return 2
     zone = env.get("TZ", "").strip()
     if not valid_timezone(zone):
@@ -182,12 +208,13 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     try:
         hours = config_module.interval_hours(env)
         immediate = config_module.run_on_start(env)
+        http_module.DEBUG = config_module.debug(env)
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
         return 2
     if options:
         # Flags never persist: a one-off run, then exit, even in a looping container's env.
-        return run_once(fresh="--fresh" in options)
+        return run_once(fresh="--fresh" in options, interactive="--review" in options)
     if hours and immediate:
         print("RUN_ON_START is on: running now instead of waiting for the schedule", flush=True)
     elif hours:

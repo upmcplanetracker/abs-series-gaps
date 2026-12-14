@@ -14,6 +14,7 @@ docker compose logs -f
 | Task | Command |
 |---|---|
 | Run now (one-shot) | `docker compose run --rm abs-series-gaps --once` |
+| Review checks | `docker compose run --rm abs-series-gaps --review` ([how](CONFIGURATION.md#review)) |
 | Start over | `docker compose run --rm abs-series-gaps --fresh` ([what it deletes](CONFIGURATION.md#starting-over)) |
 | Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run, or at once with `RUN_ON_START=true`) |
 | Update | `docker compose pull && docker compose up -d` |

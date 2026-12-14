@@ -61,6 +61,11 @@ def run_on_start(env=os.environ):
     return _flag(env, "RUN_ON_START", False)
 
 
+def debug(env=os.environ):
+    """DEBUG: log every API request and raw reply (credentials are never logged)."""
+    return _flag(env, "DEBUG", False)
+
+
 def _url(value):
     """ABS_URL must be absolute http(s); a bare host:port is a config error, not a network one."""
     parts = urllib.parse.urlsplit(value)
@@ -80,14 +85,41 @@ def _flag(env, name, default):
     raise ValueError(f"{name}: use true or false, not '{value}'")
 
 
-def _pins(env):
-    """PINS is "Series name=123;Other series=456"."""
-    pins = {}
-    for item in _items(env, "PINS"):
-        name, separator, series_id = item.rpartition("=")
-        if not separator or not name.strip():
-            raise ValueError(f"PINS: expected 'Series name=ID', got '{item}'")
-        pins[normalize(name)] = _number(series_id, "PINS")
+# Optional list files in CONFIG_DIR, one entry per line, re-read every run.
+IGNORE_SERIES_FILE = "ignore-series.txt"
+IGNORE_BOOKS_FILE = "ignore-books.txt"
+PINS_FILE = "pins.txt"
+
+
+def _lines(directory, name):
+    """Non-empty, non-comment lines of CONFIG_DIR/name, or [] if it does not exist."""
+    path = directory / name
+    if not path.exists():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # tolerates a BOM from Windows editors
+    except (OSError, UnicodeDecodeError) as err:
+        raise ValueError(f"{name}: cannot read ({err})") from None
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def _without_comment(line):
+    """"123  # A Court of ..." -> "123". Only for lines whose value cannot contain '#'."""
+    return line.split("#", 1)[0].strip()
+
+
+def _pin(item, source):
+    """"Series name=123" (spaces around = allowed) -> (normalized name, 123)."""
+    name, separator, series_id = item.rpartition("=")
+    if not separator or not name.strip():
+        raise ValueError(f"{source}: expected 'Series name=ID', got '{item}'")
+    return normalize(name), _number(_without_comment(series_id), source)
+
+
+def _pins(env, directory):
+    """PINS env ("A=1;B=2") plus pins.txt lines ("A = 1"); the file wins on conflict."""
+    pins = dict(_pin(item, "PINS") for item in _items(env, "PINS"))
+    pins.update(_pin(line, PINS_FILE) for line in _lines(directory, PINS_FILE))
     return pins
 
 
@@ -101,16 +133,21 @@ def load(env=os.environ):
     if missing := [name for name, value in values.items() if not value]:
         raise ValueError(f"missing environment: {', '.join(missing)}")
 
+    directory = Path(env.get("CONFIG_DIR", "/config"))
     ignore_books = env.get("IGNORE_BOOKS", "").replace(",", ";")
+    book_ids = [i for i in ignore_books.split(";") if i.strip()]
+    file_ids = [_without_comment(line) for line in _lines(directory, IGNORE_BOOKS_FILE)]
+    series_names = _items(env, "IGNORE_SERIES") + _lines(directory, IGNORE_SERIES_FILE)
     return Config(
         abs_url=_url(values["ABS_URL"]),
         abs_token=values["ABS_API_KEY"],
         hardcover_token=values["HARDCOVER_TOKEN"],
-        directory=Path(env.get("CONFIG_DIR", "/config")),
+        directory=directory,
         libraries=_items(env, "LIBRARIES"),
-        ignore_series={normalize(n) for n in _items(env, "IGNORE_SERIES")},
-        ignore_books={_number(i, "IGNORE_BOOKS") for i in ignore_books.split(";") if i.strip()},
-        pins=_pins(env),
+        ignore_series={normalize(n) for n in series_names},
+        ignore_books={_number(i, "IGNORE_BOOKS") for i in book_ids}
+        | {_number(i, IGNORE_BOOKS_FILE) for i in file_ids if i},
+        pins=_pins(env, directory),
         include_fractional=_flag(env, "INCLUDE_FRACTIONAL", False),
         include_upcoming=_flag(env, "INCLUDE_UPCOMING", True),
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),

@@ -56,3 +56,30 @@ def clean_series_name(name, author=""):
         cleaned = rest
     cleaned = cleaned.strip(" -")
     return cleaned or (name or "").strip()
+
+
+def clean_title(title, author=""):
+    """(title, number) from ABS titles that carry series info.
+
+    "Bridge, Book 2 - Idoru"                    -> ("Idoru", "2")
+    "William Gibson - Bridge 1 - Virtual Light" -> ("Virtual Light", "1")
+    "2019 - Golden State"                       -> ("Golden State", "")  years are not numbers
+    "4| The Breathing Method"                   -> ("The Breathing Method", "")
+    "Time Enough for Love - Part 1" is kept: only a prefix with a number, or the
+    author alone, is treated as series info.
+    """
+    text = re.sub(r"^\d{1,3}\s*\|\s*", "", (title or "").strip())
+    prefix, dash, rest = text.rpartition(" - ")
+    if not dash or not rest.strip():
+        return text, ""
+    numbers = re.findall(r"\d+(?:\.\d+)?", prefix)
+    if not numbers and not (author and normalize(prefix) == normalize(author)):
+        return text, ""
+    small = [n for n in numbers if float(n) < 1000]
+    return rest.strip(), (small[-1] if small else "")
+
+
+def words_within(a, b):
+    """True if one name's words are all in the other's ("Juveniles" / "Heinlein's Juveniles")."""
+    first, second = set(series_key(a).split()), set(series_key(b).split())
+    return bool(first and second) and (first <= second or second <= first)

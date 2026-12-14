@@ -24,11 +24,12 @@
   <Config Name="HARDCOVER_TOKEN" Target="HARDCOVER_TOKEN" Default="" Mode="" Description="Hardcover: account settings > API" Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="RUN_INTERVAL_HOURS" Target="RUN_INTERVAL_HOURS" Default="24" Mode="" Description="Repeat every N hours. Keep above 0: Unraid restarts a container that exits." Type="Variable" Display="always" Required="true" Mask="false">24</Config>
   <Config Name="RUN_ON_START" Target="RUN_ON_START" Default="false" Mode="" Description="true = run at every container start instead of waiting for the schedule" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="DEBUG" Target="DEBUG" Default="false" Mode="" Description="true = log every API request and raw reply (no keys)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="IANA time zone for log times and release dates" Type="Variable" Display="always" Required="false" Mask="false">America/New_York</Config>
   <Config Name="LIBRARIES" Target="LIBRARIES" Default="" Mode="" Description="Book library names, ; separated (empty = all)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="IGNORE_SERIES" Target="IGNORE_SERIES" Default="" Mode="" Description="Series names, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="IGNORE_SERIES" Target="IGNORE_SERIES" Default="" Mode="" Description="Series names, ; separated (longer lists: ignore-series.txt in Config)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="IGNORE_BOOKS" Target="IGNORE_BOOKS" Default="" Mode="" Description="Hardcover book IDs from the report, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="PINS" Target="PINS" Default="" Mode="" Description="Series name=Hardcover ID;Other=ID (copy from [CHECK] lines)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PINS" Target="PINS" Default="" Mode="" Description="Series name=Hardcover ID;Other=ID (longer lists: pins.txt in Config; or use --review)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="INCLUDE_FRACTIONAL" Target="INCLUDE_FRACTIONAL" Default="false" Mode="" Description="Prequels (#0) and novellas (#1.5)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="INCLUDE_UPCOMING" Target="INCLUDE_UPCOMING" Default="true" Mode="" Description="[SOON] lines" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="CACHE_DAYS" Target="CACHE_DAYS" Default="7" Mode="" Description="How long Hardcover results are reused" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>

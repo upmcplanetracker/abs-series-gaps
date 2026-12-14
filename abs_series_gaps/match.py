@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from .text import normalize, series_key, title_key
+from .text import normalize, series_key, title_key, words_within
 
 
 @dataclass
@@ -55,27 +55,40 @@ def _same_author(name, author):
 
 
 def resolve(series, client, pinned=None):
-    """Find the Hardcover series: pin, identifiers, exact name, then search."""
+    """Find the Hardcover series: pin, identifiers, exact name, then search.
+
+    Confident: the same name (ignoring words like "Trilogy"), or, with the same
+    author, a name whose words contain or are contained in it ("Juveniles" and
+    "Heinlein's Juveniles"). A guess is never offered when its author is known
+    and differs from the books' author.
+    """
     by_id, confident, owned_ids = _identifier_match(series, client)
     if pinned:
         return Match(pinned, True, "pinned", owned_ids)
     if by_id and confident:
         return Match(by_id, True, "identifier", owned_ids)
 
-    rows = client.series_by_name(series.name)
-    for row in rows:
-        if _same_author((row.get("author") or {}).get("name"), series.author):
-            return Match(row["id"], True, "name+author", owned_ids)
+    rows = [(row["id"], row.get("name"), (row.get("author") or {}).get("name"))
+            for row in client.series_by_name(series.name)]
+    for series_id, _, author in rows:
+        if _same_author(author, series.author):
+            return Match(series_id, True, "name+author", owned_ids)
 
-    docs = client.search_series(series.name)
-    for doc in docs:
-        if series_key(doc.get("name")) == series_key(series.name) and _same_author(
-            doc.get("author_name"), series.author
-        ):
-            return Match(int(doc["id"]), True, "search", owned_ids)
+    docs = [(int(doc["id"]), doc.get("name"), doc.get("author_name"))
+            for doc in client.search_series(series.name)]
+    for series_id, name, author in docs:
+        if series_key(name) == series_key(series.name) and _same_author(author, series.author):
+            return Match(series_id, True, "search", owned_ids)
+    for series_id, name, author in rows + docs:
+        if words_within(name, series.name) and _same_author(author, series.author):
+            return Match(series_id, True, "near name+author", owned_ids)
 
     # Everything below is a guess and is only reported for manual review.
-    guess = by_id or (rows[0]["id"] if rows else None) or (int(docs[0]["id"]) if docs else None)
+    def plausible(author):
+        return not (author and series.author) or _same_author(author, series.author)
+
+    candidates = [sid for sid, _, author in rows + docs if plausible(author)]
+    guess = by_id or (candidates[0] if candidates else None)
     return Match(guess, False, "guess", owned_ids) if guess else None
 
 
