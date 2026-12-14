@@ -33,7 +33,18 @@ def to_owned(item, series_name):
         asin=(meta.get("asin") or "").strip().upper(),
         isbn=re.sub(r"[^0-9Xx]", "", meta.get("isbn") or "").upper(),
         author=author,
+        formats=formats(item.get("media") or {}),
     )
+
+
+def formats(media):
+    """{"audio", "ebook"} present in a minified ABS book (ABS can hold either or both)."""
+    found = set()
+    if any(isinstance(media.get(k), int) and media[k] > 0 for k in ("numAudioFiles", "numTracks")):
+        found.add("audio")
+    if media.get("ebookFormat") or media.get("ebookFile"):
+        found.add("ebook")
+    return frozenset(found)
 
 
 def _library_series(base_url, token, lib, get, warn):
@@ -96,7 +107,7 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
             # series_key, so "Sprawl" and "Sprawl Trilogy Series" become one series.
             key = series_key(name)
             series = merged.setdefault(key, Series(name))
-            series.abs_names.add(raw["name"])
+            series.raw_names.add(raw["name"])
             seen_items = item_ids.setdefault(key, set())
             for item, book in zip(items, owned, strict=True):
                 # The same library item listed twice would only add noise.

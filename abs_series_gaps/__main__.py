@@ -19,11 +19,12 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import __version__, abs_source, health, preflight
+from . import __version__, abs_source, calibre_source, health, preflight
 from . import config as config_module, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
+from .models import merge
 from .run import run
 from .store import Store
 
@@ -139,7 +140,11 @@ def _locked_run(config, interactive=False):
         except preflight.KeyProblem as err:
             print(f"{stamp()} configuration error: {err}", file=sys.stderr)
             return 2
-        series = abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
+        series = merge(
+            abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
+            if config.uses_abs else [],
+            calibre_source.fetch_series(config.calibre_libraries or []),
+        )
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,

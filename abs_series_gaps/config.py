@@ -22,6 +22,11 @@ class Config:
     include_fractional: bool
     include_upcoming: bool
     cache_days: int
+    calibre_libraries: list = None
+
+    @property
+    def uses_abs(self):
+        return bool(self.abs_url)
 
 
 def _secret(env, name):
@@ -134,8 +139,14 @@ def load(env=os.environ):
     # Registered before anything can print them: masked in every output from here on.
     redact.add_secret(values["ABS_API_KEY"])
     redact.add_secret(values["HARDCOVER_TOKEN"])
-    if missing := [name for name, value in values.items() if not value]:
-        raise ValueError(f"missing environment: {', '.join(missing)}")
+    calibre = _items(env, "CALIBRE_LIBRARY")
+    # Audiobookshelf, Calibre or both; ABS settings are required as a pair.
+    needed = ["HARDCOVER_TOKEN"]
+    if values["ABS_URL"] or values["ABS_API_KEY"] or not calibre:
+        needed += ["ABS_URL", "ABS_API_KEY"]
+    if missing := [name for name in needed if not values[name]]:
+        hint = " (or set CALIBRE_LIBRARY to use Calibre only)" if not calibre else ""
+        raise ValueError(f"missing environment: {', '.join(missing)}{hint}")
 
     directory = Path(env.get("CONFIG_DIR", "/config"))
     ignore_books = env.get("IGNORE_BOOKS", "").replace(",", ";")
@@ -143,7 +154,7 @@ def load(env=os.environ):
     file_ids = [_without_comment(line) for line in _lines(directory, IGNORE_BOOKS_FILE)]
     series_names = _items(env, "IGNORE_SERIES") + _lines(directory, IGNORE_SERIES_FILE)
     return Config(
-        abs_url=_url(values["ABS_URL"]),
+        abs_url=_url(values["ABS_URL"]) if values["ABS_URL"] else "",
         abs_token=values["ABS_API_KEY"],
         hardcover_token=values["HARDCOVER_TOKEN"],
         directory=directory,
@@ -155,4 +166,5 @@ def load(env=os.environ):
         include_fractional=_flag(env, "INCLUDE_FRACTIONAL", False),
         include_upcoming=_flag(env, "INCLUDE_UPCOMING", True),
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),
+        calibre_libraries=calibre,
     )

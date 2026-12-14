@@ -21,6 +21,7 @@ journalctl --user -u abs-series-gaps -n 200
 loginctl enable-linger "$USER"   # run without being logged in
 ```
 
+- Calibre: uncomment the Calibre `Volume=` and `CALIBRE_LIBRARY` lines in the unit ([details](CONFIGURATION.md#calibre)). Calibre only: also delete `ABS_URL` and the `abs_api_key` secret line.
 - Report file: `~/abs-series-gaps/report.txt`.
 - After editing the unit: `daemon-reload`, then `restart`. The new settings apply at the next scheduled run (the log shows when), or at once with `Environment=RUN_ON_START=true`.
 - Test the URL and both keys: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --check`.

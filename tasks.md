@@ -18,3 +18,4 @@
 - [x] Health check (`--health`, HEALTHCHECK, Quadlet, compose) and SECURITY.md (0.3.4)
 - [ ] Turn on private vulnerability reporting: Settings → Code security (owner)
 - [ ] Run 0.3.3 image against the real library; check Gibson/Dune matches and links (owner)
+- [x] 0.4.0 Calibre source (metadata.db), merge, format tags, preflight, docs, tests

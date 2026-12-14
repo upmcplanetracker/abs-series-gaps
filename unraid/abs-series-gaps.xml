@@ -19,9 +19,11 @@
   <ExtraParams>--user 99:100 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges</ExtraParams>
   <PostArgs/>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/abs-series-gaps" Mode="rw" Description="cache.db and report.txt" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/abs-series-gaps</Config>
-  <Config Name="ABS_URL" Target="ABS_URL" Default="http://192.168.1.10:13378" Mode="" Description="Audiobookshelf URL, with http:// and port" Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="ABS_API_KEY" Target="ABS_API_KEY" Default="" Mode="" Description="Audiobookshelf: Settings > API Keys" Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="ABS_URL" Target="ABS_URL" Default="http://192.168.1.10:13378" Mode="" Description="Audiobookshelf URL, with http:// and port (empty for Calibre only)" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="ABS_API_KEY" Target="ABS_API_KEY" Default="" Mode="" Description="Audiobookshelf: Settings &gt; API Keys (empty for Calibre only)" Type="Variable" Display="always" Required="false" Mask="true"/>
   <Config Name="HARDCOVER_TOKEN" Target="HARDCOVER_TOKEN" Default="" Mode="" Description="Hardcover: account settings > API" Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Calibre library" Target="/calibre" Default="" Mode="ro" Description="Optional: Calibre library folder (with metadata.db), read-only" Type="Path" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="CALIBRE_LIBRARY" Target="CALIBRE_LIBRARY" Default="" Mode="" Description="Set to /calibre to read the Calibre library above" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="RUN_INTERVAL_HOURS" Target="RUN_INTERVAL_HOURS" Default="24" Mode="" Description="Repeat every N hours. Keep above 0: Unraid restarts a container that exits." Type="Variable" Display="always" Required="true" Mask="false">24</Config>
   <Config Name="RUN_ON_START" Target="RUN_ON_START" Default="false" Mode="" Description="true = run at every container start instead of waiting for the schedule" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="DEBUG" Target="DEBUG" Default="false" Mode="" Description="true = log every API request and raw reply (credentials redacted)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>

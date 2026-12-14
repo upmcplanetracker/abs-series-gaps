@@ -22,6 +22,8 @@ docker compose logs -f
 | Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` |
 | Stop | `docker compose down` (`-v` also deletes the cache) |
 
+Calibre: uncomment the Calibre volume in `compose.yaml` and set `CALIBRE_LIBRARY=/calibre` ([details](CONFIGURATION.md#calibre)).
+
 A one-shot run is skipped if the service is in the middle of a run. Keep `RUN_INTERVAL_HOURS` above `0` in `.env`: with `0`, `up -d` restarts the finished container endlessly.
 
 ## docker run (one-shot)

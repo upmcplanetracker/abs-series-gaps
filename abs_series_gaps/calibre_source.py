@@ -1,0 +1,133 @@
+"""Read series and owned books from a Calibre library's metadata.db (read-only)."""
+
+import re
+import sqlite3
+import urllib.parse
+from pathlib import Path
+
+from .models import OwnedBook, Series
+from .text import clean_series_name, clean_title
+
+# File formats Calibre may hold that are audiobooks; everything else counts as an ebook.
+AUDIO = {"M4B", "M4A", "MP3", "AAC", "OGG", "OPUS", "FLAC", "WAV", "WMA"}
+ASIN_TYPES = ("amazon", "asin", "mobi-asin")
+BUSY_MS = 10_000
+
+
+class LibraryMissing(ValueError):
+    """No metadata.db at the configured path: a configuration error."""
+
+
+def database(path):
+    """CALIBRE_LIBRARY entry -> path of metadata.db (the folder or the file itself)."""
+    path = Path(path)
+    return path / "metadata.db" if path.is_dir() else path
+
+
+def _connect(path, immutable=False):
+    uri = f"file:{urllib.parse.quote(str(path))}?mode=ro{'&immutable=1' if immutable else ''}"
+    db = sqlite3.connect(uri, uri=True, timeout=BUSY_MS / 1000)
+    db.execute("PRAGMA query_only = 1")
+    return db
+
+
+def open_library(path):
+    """Read-only connection to metadata.db; raises LibraryMissing or sqlite3.Error.
+
+    A library mounted read-only can stop SQLite from checking for a journal
+    left by Calibre; then the file is opened as immutable, which reads it as-is.
+    """
+    db_path = database(path)
+    if not db_path.is_file():
+        raise LibraryMissing(f"CALIBRE_LIBRARY: no metadata.db at {db_path}")
+    db = _connect(db_path)
+    try:
+        db.execute("SELECT 1 FROM books LIMIT 1").fetchall()
+    except sqlite3.OperationalError as err:
+        db.close()
+        if "no such table" in str(err):
+            raise LibraryMissing(f"CALIBRE_LIBRARY: {db_path} is not a Calibre library") from None
+        db = _connect(db_path, immutable=True)
+        db.execute("SELECT 1 FROM books LIMIT 1").fetchall()
+    return db
+
+
+def _sequence(index):
+    """series_index 1.0 -> "1", 2.5 -> "2.5"."""
+    if index is None:
+        return ""
+    return f"{index:g}"
+
+
+def _formats(names):
+    return frozenset("audio" if name.upper() in AUDIO else "ebook" for name in names)
+
+
+def read(path):
+    """Every series in one library: [Series], one OwnedBook per Calibre book with a file.
+
+    Books without any file are skipped: such records are often a wishlist.
+    """
+    db = open_library(path)
+    try:
+        # One read transaction, so Calibre writing meanwhile cannot give a mixed view.
+        db.execute("BEGIN")
+        rows = db.execute("""
+            SELECT b.id, b.title, b.series_index, s.name
+            FROM books b
+            JOIN books_series_link l ON l.book = b.id
+            JOIN series s ON s.id = l.series
+        """).fetchall()
+        authors, files, isbns, asins = {}, {}, {}, {}
+        for book, name in db.execute("""
+            SELECT l.book, a.name FROM books_authors_link l JOIN authors a ON a.id = l.author ORDER BY l.id
+        """):
+            authors.setdefault(book, []).append(name.replace("|", ","))
+        for book, fmt in db.execute("SELECT book, format FROM data"):
+            files.setdefault(book, []).append(fmt or "")
+        for book, kind, value in db.execute("SELECT book, type, val FROM identifiers"):
+            kind, value = (kind or "").lower(), (value or "").strip()
+            if kind == "isbn":
+                isbns.setdefault(book, re.sub(r"[^0-9Xx]", "", value).upper())
+            elif kind in ASIN_TYPES and re.fullmatch(r"[A-Za-z0-9]{10}", value):
+                asins.setdefault(book, value.upper())
+        db.execute("COMMIT")
+    finally:
+        db.close()
+
+    series = {}
+    for book_id, title, index, name in rows:
+        if not files.get(book_id):
+            continue
+        author = ", ".join(authors.get(book_id, []))
+        clean, number = clean_title(title or "", author.split(",")[0].strip())
+        book = OwnedBook(
+            title=clean,
+            sequence=_sequence(index) or number,
+            asin=asins.get(book_id, ""),
+            isbn=isbns.get(book_id, ""),
+            author=author,
+            formats=_formats(files[book_id]),
+        )
+        entry = series.setdefault(name, Series(name))
+        entry.books.append(book)
+    result = []
+    for name, entry in series.items():
+        cleaned = Series(clean_series_name(name, entry.author), entry.books)
+        cleaned.raw_names.add(name)
+        result.append(cleaned)
+    return result
+
+
+def summary(path):
+    """(books in a series with a file, series) for the startup check."""
+    found = read(path)
+    return sum(len(s.books) for s in found), len(found)
+
+
+def fetch_series(paths):
+    """All series of all configured libraries (merged by the caller)."""
+    out = []
+    for path in paths:
+        out.extend(read(path))
+    return out

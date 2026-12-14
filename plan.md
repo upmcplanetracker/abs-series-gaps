@@ -94,3 +94,14 @@ Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps he
 - Hourly heartbeat while loop mode waits (`_wait` in `__main__.py`): odd part of an hour slept first, so each line shows whole hours left; target time fixed at the start of the wait.
 - Health: `health.py` touches `CONFIG_DIR/.alive` (loop start, each series via `run(beat=)`, each hour of waiting); `--health` handled before TZ/config validation so a bad setting cannot make the check itself fail; 2-hour limit = 1-hour heartbeat + margin. Write errors are swallowed: a stale file is then the signal.
 - `SECURITY.md`; private vulnerability reporting must be turned on by the owner (Settings → Code security).
+
+## 0.4.0: Calibre as a second source
+
+Decisions (owner, 2026-12-14): read Calibre's `metadata.db` (read-only mount), merge with ABS into one report.
+
+- Sources inferred from settings: ABS if `ABS_URL` is set (then `ABS_API_KEY` required), Calibre if `CALIBRE_LIBRARY` is set (`;`-separated paths, each a library folder or its `metadata.db`). At least one required.
+- `calibre_source.py`: open `file:…?mode=ro` (busy timeout); fall back to `immutable=1` when a read-only mount blocks the journal check; read everything in one transaction. Books in a series with at least one file (format-less records are often wishlists: not owned). ISBN from `identifiers` (`isbn`), ASIN from `amazon`/`asin`/`mobi-asin`; authors in link order, `, `-joined; `series_index` 1.0 → "1".
+- Formats: `OwnedBook.formats` ⊆ {audio, ebook}. ABS: `numAudioFiles`/`numTracks` > 0 → audio, `ebookFormat` → ebook. Calibre: M4B/MP3/M4A/AAC/OGG/OPUS/FLAC/WAV/WMA → audio, else ebook. Display only: `have:` lines get `(audio)`/`(ebook)`/`(audio+ebook)` when the run holds more than one format. MISSING still means "in no format". Not in the cache key (matching ignores it).
+- Merge: `library.merge()` by `series_key` across sources; `Series.abs_names` → `raw_names`, shown as "in your library as".
+- Preflight: ABS checks only when ABS is configured; Calibre: every library opens and its series/book counts are logged; missing file → configuration error (exit 2).
+- Not now: a per-format "missing audiobooks only" filter (owned Hardcover IDs aren't tracked per book), content-server API.
