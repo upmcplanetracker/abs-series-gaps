@@ -1,0 +1,28 @@
+# ~/.config/containers/systemd/abs-series-gaps.container
+[Unit]
+Description=Audiobookshelf series gap report
+
+[Container]
+Image=ghcr.io/upmcplanetracker/abs-series-gaps:latest
+Pull=newer
+# Same network as Audiobookshelf; the URL host is its container name.
+Network=audiobookshelf.network
+Environment=ABS_URL=http://audiobookshelf
+# Repeat every N hours (24 = daily, 168 = weekly).
+Environment=RUN_INTERVAL_HOURS=24
+Environment=TZ=America/New_York
+Secret=abs_api_key,type=env,target=ABS_API_KEY
+Secret=hardcover_token,type=env,target=HARDCOVER_TOKEN
+# Lets the non-root container user write to the bind mount.
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/abs-series-gaps:/config
+DropCapability=all
+NoNewPrivileges=true
+ReadOnly=true
+
+[Service]
+Restart=on-failure
+RestartSec=5min
+
+[Install]
+WantedBy=default.target
