@@ -61,7 +61,8 @@ Volume=/path/to/Calibre Library:/calibre:ro      # Quadlet
 CALIBRE_LIBRARY=/calibre
 ```
 
-- Use Audiobookshelf, Calibre or both. With both, series are merged by name into one report: a book counts as owned if it is in either.
+- Use Audiobookshelf, Calibre or both. With both, series are merged by name into one report: a book counts as owned if it is in either, and `have:` shows where each copy is.
+- Adding a source later: after the restart, loop mode runs at once instead of waiting for the schedule (`New source since the last run (Calibre /calibre): running now`). That run shows no `NEW` markers, so a whole new library isn't flagged as new; later runs mark new gaps as usual. Series that didn't change are still served from the cache.
 - Only books with at least one file count; a record with no file (often a wishlist entry) is not owned.
 - ISBNs and Amazon IDs from Calibre's identifiers are used for matching, which helps a lot; series number comes from the series index.
 - The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
@@ -112,7 +113,7 @@ Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes 
 
 Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time, and while it waits it logs a line every hour (`Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`) so the log shows the container is still alive. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the library's own name for it if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
 
-When the library holds both audiobooks and ebooks (ABS can hold both, and Calibre adds ebooks), each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. A book you own in either format is never `[MISSING]`. With only one format, the tags are left out.
+When the library holds both audiobooks and ebooks, each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. When both Audiobookshelf and Calibre are read, it also says where each copy is: `#2 Idoru (ABS audio + Calibre ebook)`. A book you own in either format or source is never `[MISSING]`. With one format and one source, the tags are left out.
 
 | Tag | Meaning |
 |---|---|

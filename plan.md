@@ -105,3 +105,9 @@ Decisions (owner, 2026-12-14): read Calibre's `metadata.db` (read-only mount), m
 - Merge: `library.merge()` by `series_key` across sources; `Series.abs_names` → `raw_names`, shown as "in your library as".
 - Preflight: ABS checks only when ABS is configured; Calibre: every library opens and its series/book counts are logged; missing file → configuration error (exit 2).
 - Not now: a per-format "missing audiobooks only" filter (owned Hardcover IDs aren't tracked per book), content-server API.
+
+## Release 0.4.1
+
+- Missing Calibre library: warning while another source is left; Calibre-only with nothing found stays exit 2.
+- Source changes: `sources` table (additive, no CACHE_VERSION bump) written by `finish()`; a database with runs but no table means ABS only. Loop restart with an added source skips the wait; that run sets `first_run` so no NEW flood. No cache wipe: the lookup key already includes the owned books.
+- `OwnedBook.source` ("ABS"/"Calibre"); `have:` tags per copy when the run reads more than one source.

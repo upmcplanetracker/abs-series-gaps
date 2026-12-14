@@ -108,6 +108,7 @@ def read(path):
             isbn=isbns.get(book_id, ""),
             author=author,
             formats=_formats(files[book_id]),
+            source="Calibre",
         )
         entry = series.setdefault(name, Series(name))
         entry.books.append(book)

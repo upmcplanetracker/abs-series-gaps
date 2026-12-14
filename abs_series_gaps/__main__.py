@@ -115,6 +115,18 @@ def run_once(fresh=False, interactive=False):
         lock.close()
 
 
+def active_sources(config):
+    """Source names this run reads: "abs" and "calibre:<path>" for each library that is there."""
+    names = {"abs"} if config.uses_abs else set()
+    names |= {f"calibre:{path}" for path in config.calibre_libraries or []
+              if calibre_source.database(path).is_file()}
+    return names
+
+
+def _describe(names):
+    return ", ".join("Audiobookshelf" if n == "abs" else f"Calibre {n.split(':', 1)[1]}" for n in sorted(names))
+
+
 def _locked_run(config, interactive=False):
     try:
         store = Store.open(config.directory / "cache.db", config.cache_days,
@@ -133,6 +145,13 @@ def _locked_run(config, interactive=False):
 
     try:
         emit(f"Run started {stamp()} (abs-series-gaps {__version__})")
+        sources = active_sources(config)
+        before = Store.last_sources(config.directory / "cache.db")
+        added = sources - before if before is not None else set()
+        if added:
+            # A whole library appearing would mark every one of its gaps NEW.
+            store.first_run = True
+            emit(f"First run with {_describe(added)}: no NEW markers this run")
         client = Hardcover(config.hardcover_token)
         try:
             for line in preflight.check(config, client):
@@ -157,7 +176,7 @@ def _locked_run(config, interactive=False):
         # first, then commit: if the commit fails, NEW shows again next run
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
-        store.finish()
+        store.finish(sources)
         if interactive:
             _review(checks, config.directory, client)
     except (ApiError, ValueError, OSError, sqlite3.Error) as err:
@@ -245,6 +264,18 @@ def _wait(seconds, sleep, clock, beat=lambda: None):
                   flush=True)
 
 
+def _added_sources(env, directory):
+    """Sources configured now that the last complete run did not read (empty if unknown)."""
+    before = Store.last_sources(directory / "cache.db")
+    if before is None:
+        return set()
+    try:
+        config = config_module.load(env)
+    except (ValueError, OSError):
+        return set()
+    return active_sources(config) - before
+
+
 def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     """Run once, or loop when an interval is set.
 
@@ -290,6 +321,11 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
             # Test the keys now rather than when the wait ends, so a bad key shows at startup.
             if check_keys() == 2:
                 return 2
+            added = _added_sources(env, directory)
+            if added:
+                print(f"New source since the last run ({_describe(added)}): running now", flush=True)
+                wait = 0
+        if wait:
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
             _wait(wait, sleep, clock, lambda: health.touch(directory))

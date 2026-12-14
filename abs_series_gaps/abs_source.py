@@ -34,6 +34,7 @@ def to_owned(item, series_name):
         isbn=re.sub(r"[^0-9Xx]", "", meta.get("isbn") or "").upper(),
         author=author,
         formats=formats(item.get("media") or {}),
+        source="ABS",
     )
 
 

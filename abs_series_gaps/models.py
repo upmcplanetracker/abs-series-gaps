@@ -17,6 +17,8 @@ class OwnedBook:
     author: str = ""
     # "audio" and/or "ebook"; display only, matching ignores it.
     formats: frozenset = frozenset()
+    # "ABS" or "Calibre": where the copy is; display only.
+    source: str = ""
 
 
 @dataclass

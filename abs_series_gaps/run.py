@@ -124,15 +124,26 @@ def _lookup(series, config, client, store):
     return store.cached(key, produce, decode)
 
 
-def _format_label(formats):
-    return f" ({'+'.join(sorted(formats))})" if formats else ""
+def _where_label(where, show_formats, show_sources):
+    """ "(ABS audio + Calibre ebook)", "(audio+ebook)" or "" for one title's copies."""
+    if not show_sources:
+        # One source shown: the formats of every copy together.
+        where = {"": set().union(*where.values())}
+    parts = []
+    for source in sorted(where):
+        bits = [source] if show_sources and source else []
+        if show_formats and where[source]:
+            bits.append("+".join(sorted(where[source])))
+        if bits and " ".join(bits) not in parts:
+            parts.append(" ".join(bits))
+    return f" ({' + '.join(parts)})" if parts else ""
 
 
-def _have(series, show_formats=False):
+def _have(series, show_formats=False, show_sources=False):
     """ "have: #1 Title, #2 Title, … (+N more)" in series order.
 
-    With show_formats (the library holds more than one format), each title says
-    which: "(audio)", "(ebook)" or "(audio+ebook)", combined across copies.
+    When the run mixes formats or sources, each title says what you have and
+    where: "(audio+ebook)", or with both sources "(ABS audio + Calibre ebook)".
     """
     def order(book):
         try:
@@ -141,18 +152,18 @@ def _have(series, show_formats=False):
             return (1, 0.0, book.title)
 
     # Items with the same number and title (a book split into parts) are shown once, ×N.
-    # The audiobook in ABS and the ebook in Calibre are one title; parts are counted per format.
-    counts, kinds = {}, {}
+    # The audiobook in ABS and the ebook in Calibre are one title; parts are counted per copy kind.
+    counts, wheres = {}, {}
     for book in sorted(series.books, key=order):
         label = f"#{book.sequence} {book.title}" if book.sequence else book.title
-        per_format = counts.setdefault(label, {})
+        per_kind = counts.setdefault(label, {})
         for kind in book.formats or {""}:
-            per_format[kind] = per_format.get(kind, 0) + 1
-        kinds.setdefault(label, set()).update(book.formats)
+            per_kind[(book.source, kind)] = per_kind.get((book.source, kind), 0) + 1
+        wheres.setdefault(label, {}).setdefault(book.source, set()).update(book.formats)
     labels = []
-    for label, per_format in counts.items():
-        n = max(per_format.values())
-        tag = _format_label(kinds[label]) if show_formats else ""
+    for label, per_kind in counts.items():
+        n = max(per_kind.values())
+        tag = _where_label(wheres[label], show_formats, show_sources)
         labels.append(f"{label}{tag} ×{n}" if n > 1 else f"{label}{tag}")
     shown = labels[:SHOWN_TITLES]
     more = f" (+{len(labels) - SHOWN_TITLES} more)" if len(labels) > SHOWN_TITLES else ""
@@ -202,6 +213,7 @@ class Report:
         self.position = None  # callable set by run() for each series
         self.blocks = 0
         self.show_formats = False  # set by run() when the library mixes audio and ebooks
+        self.show_sources = False  # set by run() when both ABS and Calibre are read
 
     def block(self, series, lines, found=None):
         """Emit one series block; returns its lines."""
@@ -212,7 +224,7 @@ class Report:
         other = sorted(n for n in series.raw_names if n != series.name)
         if other:
             out.append(f"   in your library as: {'; '.join(other)}")
-        out.append(_have(series, self.show_formats))
+        out.append(_have(series, self.show_formats, self.show_sources))
         if found and found.match.confident and series_url(found.slug):
             out.append(f"   Hardcover: {found.name}  {series_url(found.slug)}")
         out += lines
@@ -247,6 +259,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     emit(LEGEND)
     todo = [s for s in series_list if not _ignored(config, s)]
     report.show_formats = len({f for s in todo for b in s.books for f in b.formats}) > 1
+    report.show_sources = len({b.source for s in todo for b in s.books if b.source}) > 1
     tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
     for series in todo:
