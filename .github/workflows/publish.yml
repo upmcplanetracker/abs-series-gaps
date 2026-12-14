@@ -126,7 +126,7 @@ jobs:
           cache-from: |
             type=gha,scope=linux/amd64
             type=gha,scope=linux/arm64
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.3  # no floating major tag; Dependabot bumps it
       - name: Sign the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -149,5 +149,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          # A release made by hand in the GitHub UI is kept (and is immutable anyway).
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; leaving it as is."
+            exit 0
+          fi
           awk -v head="## $version" '$0 == head {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

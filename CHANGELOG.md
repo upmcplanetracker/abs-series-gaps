@@ -2,6 +2,13 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.3.1
+
+Same features as 0.3.0, which has no image: its publish run failed while signing, and its release cannot be changed.
+
+- Fixed: image signing step referred to a cosign installer version that does not exist.
+- The release job leaves a release made by hand in place instead of failing.
+
 ## 0.3.0
 
 Upgrading: the first run looks every series up on Hardcover again (cache format changed). Tag names changed: `[GAP]` is now `[MISSING]`, and `[NEW]` is a `NEW` suffix on that line.
