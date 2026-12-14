@@ -131,7 +131,7 @@ Hardcover: key OK (user rickined)
 
 ## Debugging
 
-`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Request headers (your keys) are never logged, and credential fields inside replies (such as the token in Audiobookshelf's `/api/me`) are replaced with `[redacted]`. Still read a log before posting it publicly. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
+`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Credentials are replaced with `[redacted]` in everything the program writes (log, tracebacks, error messages, debug output, `report.txt`): your `ABS_API_KEY` and `HARDCOVER_TOKEN` wherever they appear, JSON fields named like credentials (such as the user token in Audiobookshelf's `/api/me`), and anything shaped like a JWT or a `Bearer` value. Still read a log before posting it publicly. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
 
 ```bash
 podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fresh 2>&1 | tee debug.log

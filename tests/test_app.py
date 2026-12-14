@@ -830,6 +830,85 @@ class DebugLogReplayTests(unittest.TestCase):
 
 
 
+class RedactionTests(unittest.TestCase):
+    ABS_KEY = "abs-key-0123456789abcdef"
+    HC_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl"
+
+    def setUp(self):
+        from abs_series_gaps import redact
+        self.redact = redact
+        self.addCleanup(redact._known.clear)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def assertClean(self, text):
+        for secret in (self.ABS_KEY, self.HC_KEY, "eyJ", "s3cr3t-value-123"):
+            self.assertNotIn(secret, text)
+
+    def test_configured_keys_are_masked_everywhere(self):
+        settings(CONFIG_DIR=self.tmp.name, ABS_API_KEY=self.ABS_KEY, HARDCOVER_TOKEN="Bearer " + self.HC_KEY)
+        text = f"url?key={self.ABS_KEY} header Bearer {self.HC_KEY} raw {self.HC_KEY}"
+        self.assertClean(self.redact.redact(text))
+
+    def test_keys_from_files_are_masked(self):
+        key_file = Path(self.tmp.name) / "abs_key"
+        key_file.write_text(self.ABS_KEY + "\n")
+        settings(CONFIG_DIR=self.tmp.name, ABS_API_KEY="", ABS_API_KEY_FILE=str(key_file))
+        self.assertEqual(self.redact.redact(f"x {self.ABS_KEY} y"), "x [redacted] y")
+
+    def test_credential_fields_jwts_and_bearer(self):
+        reply = ('{"username":"eric","token":"abc","accessToken":"def","refresh_token":"ghi",'
+                 '"apiKey":"jkl","password":"s3cr3t-value-123","sessionId":"mno","nested":{"x":"'
+                 + self.HC_KEY + '"},"note":"Authorization: Bearer opaque-123"}')
+        text = self.redact.redact(reply)
+        self.assertClean(text)
+        for leaked in ('"abc"', '"def"', '"ghi"', '"jkl"', '"mno"', "opaque-123"):
+            self.assertNotIn(leaked, text)
+        self.assertIn('"username":"eric"', text)
+
+    def test_ordinary_text_is_untouched(self):
+        line = "   [MISSING] #6 A Court of Splintered Harmony (2026-10-27) [430559]  https://hardcover.app/books/x"
+        self.assertEqual(self.redact.redact(line), line)
+
+    def test_short_values_are_not_registered(self):
+        self.redact.add_secret("k")
+        self.assertEqual(self.redact.redact("keep this"), "keep this")
+
+    def test_api_error_messages_are_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        err = http.ApiError(f'HTTP 401 from u {{"token":"x","echo":"{self.ABS_KEY}"}}', 401)
+        self.assertClean(str(err))
+
+    def test_stream_masks_prints_and_tracebacks(self):
+        import io
+        import traceback
+        self.redact.add_secret(self.ABS_KEY)
+        buffer = io.StringIO()
+        stream = self.redact.Stream(buffer)
+        print(f"key is {self.ABS_KEY}", file=stream)
+        try:
+            raise RuntimeError(f"failed with {self.HC_KEY}")
+        except RuntimeError:
+            traceback.print_exc(file=stream)
+        self.assertClean(buffer.getvalue())
+        self.assertIn("[redacted]", buffer.getvalue())
+
+    def test_report_file_is_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        path = Path(self.tmp.name) / "report.txt"
+        cli._write_report(path, [f"line with {self.ABS_KEY}"])
+        self.assertEqual(path.read_text(), "line with [redacted]\n")
+
+    def test_debug_output_is_masked(self):
+        self.redact.add_secret(self.ABS_KEY)
+        logged = []
+        with mock.patch.object(http, "DEBUG", True), \
+                mock.patch("builtins.print", lambda *a, **k: logged.append(" ".join(map(str, a)))):
+            http._debug(f'<- 200 {{"token":"{self.HC_KEY}","echo":"{self.ABS_KEY}"}}')
+        self.assertClean(logged[0])
+
+
+
 class RunOnceTests(unittest.TestCase):
     """run_once end to end with ABS and Hardcover stubbed at the module boundary."""
 

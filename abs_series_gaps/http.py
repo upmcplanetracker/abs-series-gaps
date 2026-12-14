@@ -2,13 +2,13 @@
 
 import http.client
 import json
-import re
 import sys
 import time
 import urllib.error
 import urllib.request
 
 from . import __version__
+from . import redact as redact_module
 
 HOMEPAGE = "https://github.com/upmcplanetracker/abs-series-gaps"
 # Identifies the project to Hardcover and ABS, with a way to reach it.
@@ -26,15 +26,7 @@ DEBUG = False
 DEBUG_LIMIT = 4000
 
 
-# Credentials that appear inside replies (ABS /api/me returns the user's own token).
-_SECRET = re.compile(
-    r'("(?:token|accessToken|refreshToken|apiKey|api_key|password|secret)"\s*:\s*)"[^"]*"', re.IGNORECASE
-)
-
-
-def redact(text):
-    """Replace the values of credential fields in JSON text with [redacted]."""
-    return _SECRET.sub(r'\1"[redacted]"', text)
+redact = redact_module.redact
 
 
 def _debug(message):
@@ -48,7 +40,8 @@ class ApiError(Exception):
     """A request failed permanently. `status` is None for network errors."""
 
     def __init__(self, message, status=None):
-        super().__init__(message)
+        # Error bodies are echoed into the log; they must not carry credentials.
+        super().__init__(redact_module.redact(message))
         self.status = status
 
 

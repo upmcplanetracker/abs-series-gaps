@@ -18,7 +18,7 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import abs_source, config as config_module, preflight, review as review_module
+from . import abs_source, config as config_module, preflight, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
@@ -63,7 +63,7 @@ def _write_report(path, lines):
     """Write the report next to `path`, then swap it in; durable across power loss."""
     partial = path.with_name(path.name + ".partial")
     with partial.open("w", encoding="utf-8") as report:
-        report.writelines(line + "\n" for line in lines)
+        report.writelines(redact_module.redact(line) + "\n" for line in lines)
         report.flush()
         os.fsync(report.fileno())
     os.replace(partial, path)
@@ -268,6 +268,8 @@ if __name__ == "__main__":
     # Never crash on a character the log's encoding cannot show.
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="backslashreplace")
+    # Every line written from here on, tracebacks included, has credentials masked.
+    redact_module.install()
     # As PID 1 in a container, SIGTERM is ignored unless handled.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     sys.exit(main(argv=sys.argv[1:]))

@@ -5,6 +5,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import redact
 from .text import normalize
 
 
@@ -130,6 +131,9 @@ def load(env=os.environ):
         "ABS_API_KEY": _secret(env, "ABS_API_KEY"),
         "HARDCOVER_TOKEN": _secret(env, "HARDCOVER_TOKEN"),
     }
+    # Registered before anything can print them: masked in every output from here on.
+    redact.add_secret(values["ABS_API_KEY"])
+    redact.add_secret(values["HARDCOVER_TOKEN"])
     if missing := [name for name, value in values.items() if not value]:
         raise ValueError(f"missing environment: {', '.join(missing)}")
 
