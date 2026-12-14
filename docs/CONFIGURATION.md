@@ -1,5 +1,7 @@
 # Configuration
 
+Images are published for `linux/amd64` and `linux/arm64`.
+
 ## Tokens
 
 - **Audiobookshelf:** Settings > API Keys. Create the key for a non-admin user that can see your book libraries.
