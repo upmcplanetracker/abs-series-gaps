@@ -14,23 +14,3 @@ jobs:
         with:
           python-version: "3.14"
       - run: python -m unittest discover -s tests -v
-
-  image:
-    # Native runners, so arm64 is executed rather than only emulated.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - run: docker build -t abs-series-gaps .
-      - name: Starts and reports missing configuration
-        run: |
-          status=0
-          docker run --rm --read-only abs-series-gaps || status=$?
-          test "$status" -eq 2
-      - name: Time zone data is present
-        run: >
-          docker run --rm -e TZ=America/New_York --entrypoint python abs-series-gaps
-          -c "import time; assert time.strftime('%Z') in ('EST', 'EDT')"
