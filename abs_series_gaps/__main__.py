@@ -19,7 +19,8 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import __version__, abs_source, config as config_module, health, preflight, redact as redact_module, review as review_module
+from . import __version__, abs_source, health, preflight
+from . import config as config_module, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
