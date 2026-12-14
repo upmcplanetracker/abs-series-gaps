@@ -9,7 +9,7 @@ Lists books you are missing from series you partly own in [Audiobookshelf](https
 Summary: 42 series, 1 with gaps, 1 need review, 0 failed, 87 Hardcover requests
 ```
 
-Setup and options: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
+Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Settings](docs/CONFIGURATION.md)
 
 **AI warning:** written with heavy use of Claude. Review before you run it.
 

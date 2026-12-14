@@ -1,0 +1,18 @@
+# Docker Compose. Settings live in .env (see .env.example).
+services:
+  abs-series-gaps:
+    image: ghcr.io/upmcplanetracker/abs-series-gaps:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

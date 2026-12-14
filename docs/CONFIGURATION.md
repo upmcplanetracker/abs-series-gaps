@@ -7,51 +7,35 @@ Images are published for `linux/amd64` and `linux/arm64`.
 - **Audiobookshelf:** Settings > API Keys. Create the key for a non-admin user that can see your book libraries.
 - **Hardcover:** account settings > API. New key with the `read:catalog` scope. If a run aborts with `insufficient_scope`, add the scope named in the error. Keys expire.
 
-```bash
-read -rs T && printf %s "$T" | podman secret create abs_api_key - ; unset T
-read -rs T && printf %s "$T" | podman secret create hardcover_token - ; unset T
-```
-
-## Install (rootless Podman, Quadlet)
-
-```bash
-mkdir -p ~/abs-series-gaps ~/.config/containers/systemd
-cp quadlet/abs-series-gaps.container ~/.config/containers/systemd/
-cp config.example.toml ~/abs-series-gaps/config.toml
-systemctl --user daemon-reload
-systemctl --user start abs-series-gaps          # runs now, then every interval
-journalctl --user -u abs-series-gaps -n 200
-```
-
-Check `Network=` and `ABS_URL=` in the `.container` file against your Audiobookshelf setup (`podman ps`, `podman network ls`). To use a published port instead, remove `Network=` and set `ABS_URL=http://<host-ip>:<port>`.
-
-## Schedule
-
-| `RUN_INTERVAL_HOURS` | Behavior |
-|---|---|
-| unset or `0` | Run once and exit |
-| `24` | Daily (default in the unit file) |
-| `168` | Weekly |
-| `N` | Run at start, then `N` hours after each run ends |
-
-Restarting the service runs a check immediately. Hardcover results are cached for `cache_days`, so frequent runs see ABS changes quickly but new releases only after the cache expires.
-
-For one-shot use, remove the `RUN_INTERVAL_HOURS` line and the `[Install]` section, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
+Install: [Docker](DOCKER.md) or [Podman](PODMAN.md).
 
 ## Environment
 
-| Variable | Meaning |
-|---|---|
-| `ABS_URL` | Audiobookshelf base URL |
-| `ABS_API_KEY` or `ABS_API_KEY_FILE` | ABS API key |
-| `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | Hardcover API key |
-| `RUN_INTERVAL_HOURS` | See Schedule |
-| `TZ` | Time zone for report times and release dates |
-| `CONFIG_DIR` | Default `/config`; holds `config.toml`, `cache.db`, `report.txt` |
+Everything is set by environment variables. Compose reads them from `.env` ([.env.example](../.env.example)); Quadlet from `Environment=` and `Secret=` lines.
 
-Preferences go in `config.toml`; see [config.example.toml](../config.example.toml).
+| Variable | Default | Meaning |
+|---|---|---|
+| `ABS_URL` | required | Audiobookshelf base URL |
+| `ABS_API_KEY` or `ABS_API_KEY_FILE` | required | ABS API key |
+| `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
+| `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` repeats `N` hours after each run ends |
+| `TZ` | `UTC` | IANA name such as `America/New_York`; used for log times and release dates |
+| `LIBRARIES` | all | ABS book library names, `;` separated |
+| `IGNORE_SERIES` | none | Series names, `;` separated |
+| `IGNORE_BOOKS` | none | Hardcover book IDs, `;` or `,` separated |
+| `PINS` | none | `Series name=ID;Other series=ID` |
+| `INCLUDE_FRACTIONAL` | `false` | Prequels (#0) and novellas (#1.5) |
+| `INCLUDE_UPCOMING` | `true` | `[SOON]` lines |
+| `CACHE_DAYS` | `7` | How long Hardcover results are reused |
+| `CONFIG_DIR` | `/config` | Holds `cache.db` and `report.txt` |
+
+In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`.
+
+Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes quickly but new releases only after the cache expires.
 
 ## Report
+
+Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time.
 
 | Tag | Meaning |
 |---|---|
@@ -72,5 +56,5 @@ Exit code: 0 ok, 1 incomplete run, 2 bad configuration. `report.txt` is replaced
 
 ## Limits
 
-- Hardcover free plan: 60 requests/minute, 5,000/day. A first run uses about 2-4 requests per series; results are cached for `cache_days`.
+- Hardcover free plan: 60 requests/minute, 5,000/day. A first run uses about 2-4 requests per series; results are cached for `CACHE_DAYS`.
 - Hardcover's API is beta and may change. Catalog errors can cause false gaps.

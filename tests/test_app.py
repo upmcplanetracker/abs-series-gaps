@@ -105,12 +105,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.once(owned(asin="B000000001"))[1], 0)
 
     def test_ignored_book_and_series(self):
-        path = Path(self.tmp.name) / "config.toml"
-        path.write_text("ignore_books = [20]\n")
-        lines, _ = self.once(owned(asin="B000000001"))
+        lines, _ = self.once(owned(asin="B000000001"), IGNORE_BOOKS="20")
         self.assertFalse(any("[20]" in line for line in lines))
-        path.write_text('ignore_series = ["saga of tests"]\n')
-        self.assertTrue(self.once(owned())[0][-1].startswith("Summary: 0 series"))
+        lines, _ = self.once(owned(), IGNORE_SERIES="Other; saga of tests")
+        self.assertTrue(lines[-1].startswith("Summary: 0 series"))
 
     def test_bad_token_aborts(self):
         def denied(*args):
@@ -118,10 +116,20 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(http.ApiError):
             self.once(owned(), post=denied)
 
-    def test_typo_in_config_is_rejected(self):
-        (Path(self.tmp.name) / "config.toml").write_text("ignore_serie = []\n")
-        with self.assertRaises(ValueError):
-            settings(CONFIG_DIR=self.tmp.name)
+    def test_env_parsing(self):
+        conf = settings(PINS="The Saga, Part = Two=12; Other=3", IGNORE_BOOKS="1, 2;3",
+                        LIBRARIES="Audio; Ebooks", INCLUDE_UPCOMING="False")
+        self.assertEqual(sorted(conf.pins.values()), [3, 12])
+        self.assertEqual(conf.ignore_books, {1, 2, 3})
+        self.assertEqual(conf.libraries, ["Audio", "Ebooks"])
+        self.assertFalse(conf.include_upcoming)
+        self.assertEqual(settings(CACHE_DAYS="").cache_days, 7)
+
+    def test_bad_values_are_rejected(self):
+        for bad in ({"PINS": "NoId"}, {"IGNORE_BOOKS": "x"}, {"INCLUDE_UPCOMING": "maybe"},
+                    {"CACHE_DAYS": "-1"}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                settings(**bad)
 
 
 class SourceTests(unittest.TestCase):
@@ -172,6 +180,13 @@ class ScheduleTests(unittest.TestCase):
 
     def test_loop_survives_failed_run(self):
         self.assertEqual(self.go("5", [1, 0, 2]), (2, [18000, 18000]))
+
+    def test_unknown_timezone(self):
+        with mock.patch("builtins.print"):
+            self.assertEqual(cli.main({"TZ": "America/Pittsburg"}), 2)
+
+    def test_stamp_has_date_time_and_zone(self):
+        self.assertRegex(cli.stamp(), r"^\d{4}-\d\d-\d\d \d\d:\d\d \S+$")
 
     def test_bad_interval(self):
         self.assertEqual(self.go("1h", []), (2, []))

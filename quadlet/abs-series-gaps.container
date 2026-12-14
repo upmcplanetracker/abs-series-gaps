@@ -11,6 +11,10 @@ Environment=ABS_URL=http://audiobookshelf
 # Repeat every N hours (24 = daily, 168 = weekly).
 Environment=RUN_INTERVAL_HOURS=24
 Environment=TZ=America/New_York
+# Optional settings, see docs/CONFIGURATION.md
+#Environment="LIBRARIES=Audiobooks;Ebooks"
+#Environment="IGNORE_SERIES=Some Series;Another"
+#Environment="PINS=Some Series=123"
 Secret=abs_api_key,type=env,target=ABS_API_KEY
 Secret=hardcover_token,type=env,target=HARDCOVER_TOKEN
 # Lets the non-root container user write to the bind mount.
