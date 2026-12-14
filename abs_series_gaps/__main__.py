@@ -25,7 +25,7 @@ from .store import Store
 
 def stamp(hours=0, at=None):
     """Local date, time and zone (per TZ) of epoch `at` (default now) plus `hours`."""
-    moment = datetime.datetime.fromtimestamp(time.time() if at is None else at, datetime.timezone.utc)
+    moment = datetime.datetime.fromtimestamp(time.time() if at is None else at, datetime.UTC)
     # Convert after adding, so the result is right across daylight saving changes.
     return (moment + datetime.timedelta(hours=hours)).astimezone().strftime("%Y-%m-%d %H:%M %Z")
 

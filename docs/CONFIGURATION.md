@@ -1,13 +1,26 @@
 # Configuration
 
-Images are published for `linux/amd64` and `linux/arm64`.
+Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, with provenance and SBOM attestations.
+
+## Requirements
+
+- Audiobookshelf **2.26.0** or later (API keys were added in 2.26.0).
+- A Hardcover account and API key (free).
+
+Verify an image (optional):
+
+```bash
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.0 \
+  --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## Tokens
 
 - **Audiobookshelf:** Settings > API Keys. Create the key for a non-admin user that can see your book libraries.
 - **Hardcover:** account settings > API. New key with the `read:catalog` scope. If a run aborts with `insufficient_scope`, add the scope named in the error. Keys expire.
 
-Install: [Docker](DOCKER.md) or [Podman](PODMAN.md).
+Install: [Docker](DOCKER.md), [Podman](PODMAN.md) or [Unraid](UNRAID.md).
 
 ## User
 
@@ -90,5 +103,6 @@ Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration or unknown opt
 
 ## Limits
 
-- Hardcover free plan: 60 requests/minute, 5,000/day. A first run uses about 2-4 requests per series; results are cached for `CACHE_DAYS`.
+- Hardcover free plan: 60 requests/minute, 5,000/day. A first run uses about 2-4 requests per series and takes about a minute per 20 series; results are cached for `CACHE_DAYS`.
+- Large libraries: above roughly 1,200 series the first run can hit the daily limit. It then stops with a 429 error and keeps nothing from that run, but every finished lookup is cached, so each following run gets further and the report appears once one run completes. Expect this to take a day or two; later runs are small. Setting `RUN_INTERVAL_HOURS=24` and `CACHE_DAYS` of at least `7` keeps it under the limit afterwards.
 - Hardcover's API is beta and may change. Catalog errors can cause false gaps.
