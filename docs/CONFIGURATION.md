@@ -9,6 +9,10 @@ Images are published for `linux/amd64` and `linux/arm64`.
 
 Install: [Docker](DOCKER.md) or [Podman](PODMAN.md).
 
+## User
+
+The container runs as `1000:1000`, not root. Named volumes work as is. A host directory mounted on `/config` must be writable by UID 1000 (Docker: `sudo chown 1000:1000 DIR`; the Quadlet unit maps it to your own user).
+
 ## Environment
 
 Everything is set by environment variables. Compose reads them from `.env` ([.env.example](../.env.example)); Quadlet from `Environment=` and `Secret=` lines.

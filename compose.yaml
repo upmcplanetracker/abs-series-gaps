@@ -3,6 +3,7 @@ services:
   abs-series-gaps:
     image: ghcr.io/upmcplanetracker/abs-series-gaps:latest
     restart: unless-stopped
+    user: "1000:1000"
     env_file: .env
     volumes:
       - data:/config

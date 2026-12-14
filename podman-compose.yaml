@@ -4,6 +4,7 @@ services:
     image: ghcr.io/upmcplanetracker/abs-series-gaps:latest
     # "always" is what podman-restart.service starts again after a reboot.
     restart: always
+    user: "1000:1000"
     env_file: .env
     volumes:
       - data:/config
