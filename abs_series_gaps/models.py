@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass, field
 
+from .text import series_key
+
 
 @dataclass
 class OwnedBook:
@@ -13,16 +15,18 @@ class OwnedBook:
     asin: str = ""
     isbn: str = ""
     author: str = ""
+    # "audio" and/or "ebook"; display only, matching ignores it.
+    formats: frozenset = frozenset()
 
 
 @dataclass
 class Series:
-    """A series as it exists in Audiobookshelf."""
+    """A series as it exists in the library (Audiobookshelf and/or Calibre)."""
 
     name: str
     books: list = field(default_factory=list)
-    # The names ABS uses for it, before cleaning; shown when they differ.
-    abs_names: set = field(default_factory=set)
+    # The names the library uses for it, before cleaning; shown when they differ.
+    raw_names: set = field(default_factory=set)
 
     @property
     def author(self):
@@ -41,6 +45,17 @@ class Series:
                 if name.strip():
                     names.add(name.strip())
         return names
+
+
+def merge(*series_lists):
+    """One list of series from several sources, merged by cleaned name (series_key)."""
+    merged = {}
+    for series_list in series_lists:
+        for series in series_list:
+            target = merged.setdefault(series_key(series.name), Series(series.name))
+            target.books.extend(series.books)
+            target.raw_names |= series.raw_names
+    return sorted(merged.values(), key=lambda s: s.name.casefold())
 
 
 @dataclass

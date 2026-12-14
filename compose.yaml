@@ -7,6 +7,8 @@ services:
     env_file: .env
     volumes:
       - data:/config
+      # Calibre (set CALIBRE_LIBRARY=/calibre in .env):
+      # - /path/to/Calibre Library:/calibre:ro
     read_only: true
     tmpfs:
       - /tmp

@@ -11,11 +11,11 @@ from pathlib import Path
 from unittest import mock
 
 from abs_series_gaps import __main__ as cli
-from abs_series_gaps import abs_source, config, health, http
+from abs_series_gaps import abs_source, calibre_source, config, health, http, preflight as preflight_module
 from abs_series_gaps.hardcover import Hardcover
 from abs_series_gaps.match import find_missing, owned_positions, resolve
-from abs_series_gaps.models import CatalogBook, OwnedBook, Series
-from abs_series_gaps.run import run
+from abs_series_gaps.models import CatalogBook, OwnedBook, Series, merge
+from abs_series_gaps.run import _have, run
 from abs_series_gaps.store import Store
 from abs_series_gaps.text import clean_series_name, series_key
 
@@ -463,7 +463,7 @@ class ReadableReportTests(unittest.TestCase):
         self.assertEqual(series_key("Sprawl Trilogy Series"), "sprawl")
         self.assertEqual(series_key("The Dune Sequence"), "dune")
 
-    def test_abs_names_merge_and_show(self):
+    def test_raw_names_merge_and_show(self):
         def get(url, token):
             if url.endswith("/api/libraries"):
                 return {"libraries": [{"id": "a", "name": "Audio", "mediaType": "book"}]}
@@ -477,10 +477,10 @@ class ReadableReportTests(unittest.TestCase):
         series = abs_source.fetch_series("http://abs", "k", get=get)
         self.assertEqual([s.name for s in series], ["Lazarus Long"])
         self.assertEqual([b.sequence for b in series[0].books], ["1", "2"])
-        self.assertEqual(len(series[0].abs_names), 2)
+        self.assertEqual(len(series[0].raw_names), 2)
         lines = self.once(series)
         self.assertTrue(any(line.startswith("== Lazarus Long · Robert A. Heinlein   [") for line in lines))
-        self.assertTrue(any(line.startswith("   in ABS as: Lazarus Long[1-5]; Robert A.") for line in lines))
+        self.assertTrue(any(line.startswith("   in your library as: Lazarus Long[1-5]; Robert A.") for line in lines))
         self.assertIn("   have: #1 Methuselah's Children, #2 Time Enough for Love", lines)
 
     def test_trilogy_suffix_matches_confidently(self):
@@ -502,7 +502,7 @@ class ReadableReportTests(unittest.TestCase):
 
     def test_pin_and_ignore_accept_abs_name(self):
         series = owned("Different")
-        series.abs_names.add("Author-Different[1-2]")
+        series.raw_names.add("Author-Different[1-2]")
         lines = self.once([series], PINS="Author-Different[1-2]=7")
         self.assertTrue(any(line.startswith("   [MISSING]") for line in lines))
         lines = self.once([series], IGNORE_SERIES="Author-Different[1-2]")
@@ -1158,6 +1158,139 @@ class HealthTests(unittest.TestCase):
                 store, "2026-01-01", lambda line: None, beat=lambda: beats.append(1))
         store.close()
         self.assertEqual(len(beats), 3)
+
+def calibre_library(directory, books):
+    """A metadata.db with the Calibre tables this tool reads.
+
+    books: (title, series, index, [authors], [formats], {identifier type: value}).
+    """
+    db = sqlite3.connect(Path(directory) / "metadata.db")
+    db.executescript("""
+        CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, series_index REAL DEFAULT 1.0);
+        CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+        CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
+        CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, name TEXT);
+        CREATE TABLE identifiers (id INTEGER PRIMARY KEY, book INTEGER, type TEXT, val TEXT);
+    """)
+    authors, series = {}, {}
+    for title, name, index, names, formats, ids in books:
+        book = db.execute("INSERT INTO books (title, series_index) VALUES (?, ?)", (title, index)).lastrowid
+        for author in names:
+            if author not in authors:
+                authors[author] = db.execute("INSERT INTO authors (name) VALUES (?)", (author,)).lastrowid
+            db.execute("INSERT INTO books_authors_link (book, author) VALUES (?, ?)", (book, authors[author]))
+        if name:
+            if name not in series:
+                series[name] = db.execute("INSERT INTO series (name) VALUES (?)", (name,)).lastrowid
+            db.execute("INSERT INTO books_series_link (book, series) VALUES (?, ?)", (book, series[name]))
+        for fmt in formats:
+            db.execute("INSERT INTO data (book, format, name) VALUES (?, ?, 'f')", (book, fmt))
+        for kind, value in ids.items():
+            db.execute("INSERT INTO identifiers (book, type, val) VALUES (?, ?, ?)", (book, kind, value))
+    db.commit()
+    db.close()
+
+
+class CalibreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        calibre_library(self.dir, [
+            ("Idoru", "Bridge", 2.0, ["William Gibson"], ["EPUB"], {"isbn": "978-0-425-15864-6"}),
+            ("Virtual Light", "Bridge", 1.0, ["William Gibson"], ["EPUB", "M4B"], {"amazon": "b000fc1jk8"}),
+            ("Wishlist Only", "Bridge", 3.0, ["William Gibson"], [], {}),
+            ("Standalone", None, 1.0, ["Someone"], ["EPUB"], {}),
+            ("Half", "William Gibson-Sprawl[1-3]", 2.5, ["William Gibson"], ["PDF"], {"mobi-asin": "nope"}),
+            ("Dune Messiah", "Dune", 2.0, ["Frank Herbert", "Ghost Writer"], ["AZW3"], {}),
+        ])
+
+    def test_reads_series_books_identifiers_and_formats(self):
+        found = {s.name: s for s in calibre_source.read(self.tmp.name)}
+        self.assertEqual(set(found), {"Bridge", "Sprawl", "Dune"})  # standalone skipped, name cleaned
+        bridge = {b.title: b for b in found["Bridge"].books}
+        self.assertEqual(set(bridge), {"Idoru", "Virtual Light"})  # no file: wishlist, not owned
+        self.assertEqual(bridge["Idoru"].isbn, "9780425158646")
+        self.assertEqual(bridge["Idoru"].sequence, "2")
+        self.assertEqual(bridge["Idoru"].formats, frozenset({"ebook"}))
+        self.assertEqual(bridge["Virtual Light"].asin, "B000FC1JK8")
+        self.assertEqual(bridge["Virtual Light"].formats, frozenset({"audio", "ebook"}))
+        sprawl = found["Sprawl"]
+        self.assertEqual((sprawl.books[0].sequence, sprawl.books[0].asin), ("2.5", ""))
+        self.assertEqual(sprawl.raw_names, {"William Gibson-Sprawl[1-3]"})
+        self.assertEqual(found["Dune"].books[0].author, "Frank Herbert, Ghost Writer")
+
+    def test_database_file_path_also_works(self):
+        self.assertEqual(len(calibre_source.read(self.dir / "metadata.db")), 3)
+
+    def test_missing_or_foreign_library_is_configuration_error(self):
+        with self.assertRaises(calibre_source.LibraryMissing):
+            calibre_source.read(self.dir / "nowhere")
+        other = self.dir / "other.db"
+        sqlite3.connect(other).close()
+        with self.assertRaises(calibre_source.LibraryMissing):
+            calibre_source.read(other)
+
+    def test_never_writes_to_the_library(self):
+        before = (self.dir / "metadata.db").read_bytes()
+        calibre_source.read(self.tmp.name)
+        self.assertEqual((self.dir / "metadata.db").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["metadata.db"])
+
+    def test_config_calibre_only_and_pairs(self):
+        conf = config.load({"HARDCOVER_TOKEN": "h", "CALIBRE_LIBRARY": f"{self.tmp.name};/b"})
+        self.assertFalse(conf.uses_abs)
+        self.assertEqual(conf.calibre_libraries, [self.tmp.name, "/b"])
+        with self.assertRaises(ValueError) as caught:
+            config.load({"HARDCOVER_TOKEN": "h"})
+        self.assertIn("CALIBRE_LIBRARY", str(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            config.load({"HARDCOVER_TOKEN": "h", "CALIBRE_LIBRARY": "/c", "ABS_URL": "http://abs"})
+        self.assertIn("ABS_API_KEY", str(caught.exception))
+
+    def test_preflight_calibre_only_never_calls_abs(self):
+        conf = config.load({"HARDCOVER_TOKEN": "h", "CALIBRE_LIBRARY": self.tmp.name})
+
+        def no_abs(url, token):
+            raise AssertionError("ABS contacted")
+        lines = preflight_module.check(conf, client(), get=no_abs)
+        self.assertEqual(lines, [f"Calibre library {self.tmp.name}: 4 books in 3 series",
+                                 "Hardcover: key OK (user reader)"])
+        conf.calibre_libraries = [str(self.dir / "gone")]
+        with self.assertRaises(preflight_module.KeyProblem):
+            preflight_module.check(conf, client(), get=no_abs)
+
+    def test_abs_formats(self):
+        self.assertEqual(abs_source.formats({"numAudioFiles": 1}), frozenset({"audio"}))
+        self.assertEqual(abs_source.formats({"numAudioFiles": 0, "ebookFormat": "epub"}),
+                         frozenset({"ebook"}))
+        self.assertEqual(abs_source.formats({"numTracks": 3, "ebookFormat": "pdf"}),
+                         frozenset({"audio", "ebook"}))
+        self.assertEqual(abs_source.formats({}), frozenset())
+
+    def test_merged_library_tags_formats_once_per_title(self):
+        audio = [Series("Bridge Trilogy", [OwnedBook("Idoru", "2", author="William Gibson",
+                                                     formats=frozenset({"audio"}))])]
+        audio[0].raw_names.add("Bridge Trilogy")
+        series = merge(audio, calibre_source.read(self.tmp.name))
+        bridge = next(s for s in series if s.name == "Bridge Trilogy")
+        self.assertEqual(bridge.raw_names, {"Bridge Trilogy", "Bridge"})
+        have = _have(bridge, True)
+        self.assertEqual(have, "   have: #1 Virtual Light (audio+ebook), #2 Idoru (audio+ebook)")
+        self.assertEqual(_have(bridge, False), "   have: #1 Virtual Light, #2 Idoru")
+
+    def test_run_once_calibre_only(self):
+        env = {"HARDCOVER_TOKEN": "h", "CALIBRE_LIBRARY": self.tmp.name,
+               "CONFIG_DIR": str(self.dir / "config")}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print"), \
+                mock.patch.object(cli, "Hardcover", lambda token: client()), \
+                mock.patch.object(cli.abs_source, "fetch_series", side_effect=AssertionError("ABS used")):
+            self.assertEqual(cli.run_once(), 0)
+        report = (self.dir / "config" / "report.txt").read_text()
+        self.assertIn("Summary: 3 series", report)
+
 
 if __name__ == "__main__":
     unittest.main()

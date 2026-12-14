@@ -4,13 +4,13 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 
 ## Requirements
 
-- Audiobookshelf **2.26.0** or later (API keys were added in 2.26.0).
+- Audiobookshelf **2.26.0** or later (API keys were added in 2.26.0), and/or a [Calibre](#calibre) library folder.
 - A Hardcover account and API key (free).
 
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.4 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.0 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -32,8 +32,9 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ABS_URL` | required | Audiobookshelf base URL, starting with `http://` or `https://` |
-| `ABS_API_KEY` or `ABS_API_KEY_FILE` | required | ABS API key |
+| `ABS_URL` | required without Calibre | Audiobookshelf base URL, starting with `http://` or `https://` |
+| `ABS_API_KEY` or `ABS_API_KEY_FILE` | required with `ABS_URL` | ABS API key |
+| `CALIBRE_LIBRARY` | none | Calibre library folder(s) inside the container, `;` separated, e.g. `/calibre` ([Calibre](#calibre)) |
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
 | `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` (up to `8760`) repeats `N` hours after each complete run |
 | `RUN_ON_START` | `false` | `true` runs at every container start instead of resuming the schedule (see below) |
@@ -50,13 +51,29 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 
 In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`. For more than a few entries, use the list files below.
 
+## Calibre
+
+Calibre libraries are read straight from their `metadata.db`; Calibre doesn't need to be running and its content server isn't used. Mount the library folder read-only and point `CALIBRE_LIBRARY` at it:
+
+```text
+Volume=/path/to/Calibre Library:/calibre:ro      # Quadlet
+- /path/to/Calibre Library:/calibre:ro           # compose
+CALIBRE_LIBRARY=/calibre
+```
+
+- Use Audiobookshelf, Calibre or both. With both, series are merged by name into one report: a book counts as owned if it is in either.
+- Only books with at least one file count; a record with no file (often a wishlist entry) is not owned.
+- ISBNs and Amazon IDs from Calibre's identifiers are used for matching, which helps a lot; series number comes from the series index.
+- The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
+- The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval.
+
 ## Lists
 
 Ignores and pins can also live in plain text files in the config folder (`/config`; with the Quadlet unit, `~/abs-series-gaps/`). One entry per line, no quoting; spaces, commas and quotes in names are fine; lines starting with `#` are comments. They are read at the start of every run, so edits need no restart, and are combined with the environment variables (for a pin in both, the file wins).
 
 | File | Line format | Example |
 |---|---|---|
-| `ignore-series.txt` | Series name (cleaned or ABS name) | `Golden State` |
+| `ignore-series.txt` | Series name (cleaned or as in your library) | `Golden State` |
 | `ignore-books.txt` | Hardcover book ID, optional `# note` | `430559  # A Court of Splintered Harmony` |
 | `pins.txt` | `Series name = Hardcover series ID`, optional `# note` | `DUNE: The Schools of Dune Trilogy = 50902` |
 
@@ -92,7 +109,9 @@ Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes 
 
 ## Report
 
-Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time, and while it waits it logs a line every hour (`Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`) so the log shows the container is still alive. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the ABS name if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
+Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time, and while it waits it logs a line every hour (`Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`) so the log shows the container is still alive. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the library's own name for it if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
+
+When the library holds both audiobooks and ebooks (ABS can hold both, and Calibre adds ebooks), each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. A book you own in either format is never `[MISSING]`. With only one format, the tags are left out.
 
 | Tag | Meaning |
 |---|---|
@@ -107,14 +126,15 @@ Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration, rejected key 
 
 ## Key check
 
-Every run starts by checking both connections, before reading the library:
+Every run starts by checking each source and Hardcover, before reading the library:
 
 ```text
 Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
+Calibre library /calibre: 412 books in 96 series
 Hardcover: key OK (user rickined)
 ```
 
-- A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names `ABS_API_KEY` or `HARDCOVER_TOKEN`. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
+- A rejected, expired or under-scoped key, or a `CALIBRE_LIBRARY` with no `metadata.db`, stops with a configuration error (exit 2) that names the setting. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
 - An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.
 - After a restart, loop mode checks the keys at once, even when the next run is hours away.
 - Audiobookshelf older than 2.26.0 gets a warning.
@@ -163,7 +183,7 @@ podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fr
 
 ## Matching
 
-- Folder-style ABS series names are cleaned first: `William Gibson-Sprawl[1-3]` becomes `Sprawl`, `Robert A. Heinlein-Juveniles-#6-The Rolling Stones` becomes `Juveniles`, `Harry Potter (Full-Cast Editions)` becomes `Harry Potter`. ABS series that clean to the same name are merged. `PINS` and `IGNORE_SERIES` accept the cleaned or the ABS name.
+- Folder-style ABS series names are cleaned first: `William Gibson-Sprawl[1-3]` becomes `Sprawl`, `Robert A. Heinlein-Juveniles-#6-The Rolling Stones` becomes `Juveniles`, `Harry Potter (Full-Cast Editions)` becomes `Harry Potter`. ABS series that clean to the same name are merged. Calibre series names are cleaned the same way, and series from both sources that clean to the same name are merged. `PINS` and `IGNORE_SERIES` accept the cleaned name or the name as in your library.
 - Trailing words like Series, Trilogy and Sequence are ignored when comparing names, so `Sprawl Trilogy Series` matches Hardcover's `Sprawl`, and ABS series differing only by them are merged.
 - Folder-style titles are cleaned (`Bridge, Book 2 - Idoru` becomes *Idoru*), and their number is used when ABS has no sequence.
 - With the same author, a Hardcover name that contains yours or is contained in it counts as a match (`Juveniles` / `Heinlein's Juveniles`). A Hardcover series by a different author is never offered as a guess. Every author and co-author of your books counts.

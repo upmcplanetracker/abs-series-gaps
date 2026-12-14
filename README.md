@@ -1,6 +1,6 @@
 # abs-series-gaps
 
-Lists books you are missing from series you partly own in [Audiobookshelf](https://github.com/advplyr/audiobookshelf), using [Hardcover](https://hardcover.app) as the catalog. Runs once or every N hours; the report goes to the log. Read-only; downloads nothing.
+Lists books you are missing from series you partly own in [Audiobookshelf](https://github.com/advplyr/audiobookshelf) and/or [Calibre](https://calibre-ebook.com), using [Hardcover](https://hardcover.app) as the catalog. Runs once or every N hours; the report goes to the log. Read-only; downloads nothing.
 
 ```text
 == A Court of Thorns and Roses · Sarah J. Maas
@@ -15,7 +15,7 @@ Lists books you are missing from series you partly own in [Audiobookshelf](https
              to hide it, add this line to ignore-series.txt: Four Past Midnight
 ```
 
-Needs Audiobookshelf 2.26.0 or later and a free [Hardcover](https://hardcover.app) account.
+Needs Audiobookshelf 2.26.0 or later and/or a Calibre library folder, and a free [Hardcover](https://hardcover.app) account.
 
 Setup: [Docker](docs/DOCKER.md) · [Podman](docs/PODMAN.md) · [Unraid](docs/UNRAID.md) · [Settings](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 

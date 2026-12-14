@@ -78,14 +78,14 @@ class Found:
 
 def _setting(table, series):
     """Value for this series in a name-keyed setting (PINS), by cleaned or ABS name."""
-    for name in (series.name, *sorted(series.abs_names)):
+    for name in (series.name, *sorted(series.raw_names)):
         if normalize(name) in table:
             return table[normalize(name)]
     return None
 
 
 def _ignored(config, series):
-    return any(normalize(n) in config.ignore_series for n in (series.name, *series.abs_names))
+    return any(normalize(n) in config.ignore_series for n in (series.name, *series.raw_names))
 
 
 def _lookup(series, config, client, store):
@@ -124,8 +124,16 @@ def _lookup(series, config, client, store):
     return store.cached(key, produce, decode)
 
 
-def _have(series):
-    """ "have: #1 Title, #2 Title, … (+N more)" in series order."""
+def _format_label(formats):
+    return f" ({'+'.join(sorted(formats))})" if formats else ""
+
+
+def _have(series, show_formats=False):
+    """ "have: #1 Title, #2 Title, … (+N more)" in series order.
+
+    With show_formats (the library holds more than one format), each title says
+    which: "(audio)", "(ebook)" or "(audio+ebook)", combined across copies.
+    """
     def order(book):
         try:
             return (0, float(book.sequence), book.title)
@@ -133,11 +141,19 @@ def _have(series):
             return (1, 0.0, book.title)
 
     # Items with the same number and title (a book split into parts) are shown once, ×N.
-    counts = {}
+    # The audiobook in ABS and the ebook in Calibre are one title; parts are counted per format.
+    counts, kinds = {}, {}
     for book in sorted(series.books, key=order):
         label = f"#{book.sequence} {book.title}" if book.sequence else book.title
-        counts[label] = counts.get(label, 0) + 1
-    labels = [f"{label} ×{n}" if n > 1 else label for label, n in counts.items()]
+        per_format = counts.setdefault(label, {})
+        for kind in book.formats or {""}:
+            per_format[kind] = per_format.get(kind, 0) + 1
+        kinds.setdefault(label, set()).update(book.formats)
+    labels = []
+    for label, per_format in counts.items():
+        n = max(per_format.values())
+        tag = _format_label(kinds[label]) if show_formats else ""
+        labels.append(f"{label}{tag} ×{n}" if n > 1 else f"{label}{tag}")
     shown = labels[:SHOWN_TITLES]
     more = f" (+{len(labels) - SHOWN_TITLES} more)" if len(labels) > SHOWN_TITLES else ""
     return f"   have: {', '.join(shown)}{more}" if shown else "   have: nothing listed"
@@ -185,6 +201,7 @@ class Report:
         self.checks = checks
         self.position = None  # callable set by run() for each series
         self.blocks = 0
+        self.show_formats = False  # set by run() when the library mixes audio and ebooks
 
     def block(self, series, lines, found=None):
         """Emit one series block; returns its lines."""
@@ -192,10 +209,10 @@ class Report:
         where = f"   [{self.position()}]" if self.position else ""
         out = ["", f"== {series.name}{' · ' + author if author else ''}{where}"]
         self.blocks += 1
-        other = sorted(n for n in series.abs_names if n != series.name)
+        other = sorted(n for n in series.raw_names if n != series.name)
         if other:
-            out.append(f"   in ABS as: {'; '.join(other)}")
-        out.append(_have(series))
+            out.append(f"   in your library as: {'; '.join(other)}")
+        out.append(_have(series, self.show_formats))
         if found and found.match.confident and series_url(found.slug):
             out.append(f"   Hardcover: {found.name}  {series_url(found.slug)}")
         out += lines
@@ -229,6 +246,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     report = Report(emit, checks)
     emit(LEGEND)
     todo = [s for s in series_list if not _ignored(config, s)]
+    report.show_formats = len({f for s in todo for b in s.books for f in b.formats}) > 1
     tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
     for series in todo:

@@ -33,13 +33,14 @@ body:
     id: version
     attributes:
       label: abs-series-gaps version
-      description: Image tag, e.g. 0.3.0
+      description: Image tag, e.g. 0.4.0 (also on the Run started line)
     validations:
       required: true
   - type: input
     id: abs
     attributes:
-      label: Audiobookshelf version
+      label: Sources
+      description: Audiobookshelf version and/or Calibre (both lines of --check output are fine)
     validations:
       required: true
   - type: dropdown

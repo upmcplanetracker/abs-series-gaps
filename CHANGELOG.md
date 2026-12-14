@@ -2,6 +2,14 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.4.0
+
+- Calibre: set `CALIBRE_LIBRARY` to a Calibre library folder mounted read-only (`/calibre`). Its `metadata.db` is read directly; Calibre doesn't need to run. Use Audiobookshelf, Calibre or both: series are merged by name into one report, and a book counts as owned if it is in either. Calibre's ISBNs and Amazon IDs are used for matching. Books with no file (wishlist entries) don't count.
+- `ABS_URL` and `ABS_API_KEY` are only required when Calibre isn't set.
+- When the library holds both audiobooks and ebooks, the `have:` line tags each title `(audio)`, `(ebook)` or `(audio+ebook)`. A book owned in either format is never `[MISSING]`.
+- The key check logs each Calibre library (`Calibre library /calibre: 412 books in 96 series`); a missing `metadata.db` is a configuration error.
+- "in ABS as" is now "in your library as".
+
 ## 0.3.4
 
 - Loop mode logs a line every hour while it waits: `Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`. A quiet log no longer looks like a hung container.
