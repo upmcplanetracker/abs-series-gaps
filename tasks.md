@@ -12,4 +12,5 @@
 - [x] RUN_ON_START env flag (0.3.2)
 - [x] Second-run fixes + DEBUG (0.3.2)
 - [x] List files + --review (0.3.2)
+- [x] Key check every run + at startup, --check (0.3.2)
 - [ ] Run 0.3.2 image against the real library; check Gibson/Dune matches and links (owner)

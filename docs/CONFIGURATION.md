@@ -103,7 +103,22 @@ Each run is stamped with local date, time and zone at start and finish; loop mod
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
 
-Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration or unknown option.
+Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration, rejected key or unknown option.
+
+## Key check
+
+Every run starts by checking both connections, before reading the library:
+
+```text
+Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
+Hardcover: key OK (user rickined)
+```
+
+- A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names `ABS_API_KEY` or `HARDCOVER_TOKEN`. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
+- An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.
+- After a restart, loop mode checks the keys at once, even when the next run is hours away.
+- Audiobookshelf older than 2.26.0 gets a warning.
+- `--check` runs only this test, without a run or touching the cache: `podman exec abs-series-gaps python -m abs_series_gaps --check` (exit 0 ok, 1 unreachable, 2 key rejected).
 
 ## Failures and restarts
 

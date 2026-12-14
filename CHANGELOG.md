@@ -7,6 +7,7 @@ Release notes for each tag are taken from the matching section below.
 Upgrading: the first run looks every series up on Hardcover again (matching changed).
 
 - `RUN_ON_START=true` runs as soon as the container starts, instead of waiting for the rest of the interval since the last complete run. Default `false`.
+- Every run starts with a key check (Audiobookshelf version, user, Hardcover user) before reading the library; a rejected or expired key is a configuration error (exit 2) naming the setting to fix. In loop mode the keys are also checked at startup, not only when the next run is due. `--check` tests the URL and both keys without a run.
 - `DEBUG=true` logs every API request and raw reply (shortened, never the keys).
 - ABS series that differ only by words like "Trilogy" or "Series" are merged (`Sprawl` and `Sprawl Trilogy Series`).
 - Folder-style titles are cleaned and their number used when ABS has none (`Bridge, Book 2 - Idoru` is #2 *Idoru*).

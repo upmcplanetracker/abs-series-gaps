@@ -31,6 +31,8 @@ CATALOG = [
 
 def fake_post(url, token, body):
     query = body["query"]
+    if "query Me" in query:
+        return {"data": {"me": [{"username": "reader"}]}}
     if "query Editions" in query:
         series = {"id": 7, "name": "The Saga of Tests", "canonical_id": None}
         return {"data": {"editions": [{"book": {"id": 10, "book_series": [{"series": series}]}}]}}
@@ -654,6 +656,53 @@ class ReviewTests(unittest.TestCase):
 
 
 
+def fake_abs(url, token):
+    """ABS /status and /api/me for the key check."""
+    if url.endswith("/status"):
+        return {"app": "audiobookshelf", "serverVersion": "2.33.1"}
+    if token == "bad":
+        raise http.ApiError("HTTP 401", 401)
+    return {"username": "eric"}
+
+
+class PreflightTests(unittest.TestCase):
+    def conf(self, **env):
+        return settings(CONFIG_DIR=tempfile.gettempdir(), **env)
+
+    def test_both_keys_ok(self):
+        from abs_series_gaps import preflight
+        lines = preflight.check(self.conf(), client(), get=fake_abs)
+        self.assertEqual(lines, ["Audiobookshelf 2.33.1 at http://abs: key OK (user eric)",
+                                 "Hardcover: key OK (user reader)"])
+
+    def test_old_abs_warns(self):
+        from abs_series_gaps import preflight
+        def old(url, token):
+            return {"serverVersion": "2.25.1"} if url.endswith("/status") else {"username": "eric"}
+        self.assertIn("older than 2.26.0", preflight.check(self.conf(), client(), get=old)[1])
+
+    def test_rejected_keys_are_key_problems(self):
+        from abs_series_gaps import preflight
+        with self.assertRaises(preflight.KeyProblem) as caught:
+            preflight.check(self.conf(ABS_API_KEY="bad"), client(), get=fake_abs)
+        self.assertIn("ABS_API_KEY", str(caught.exception))
+
+        def expired(url, token, body):
+            return {"errors": [{"message": "JWTExpired", "extensions": {"code": "invalid-jwt"}}]}
+        with self.assertRaises(preflight.KeyProblem) as caught:
+            preflight.check(self.conf(), client(expired), get=fake_abs)
+        self.assertIn("HARDCOVER_TOKEN", str(caught.exception))
+
+    def test_unreachable_abs_is_retryable(self):
+        from abs_series_gaps import preflight
+        def down(url, token):
+            raise http.ApiError("URLError: Connection refused")
+        with self.assertRaises(http.ApiError) as caught:
+            preflight.check(self.conf(), client(), get=down)
+        self.assertNotIsInstance(caught.exception, preflight.KeyProblem)
+        self.assertIn("check ABS_URL and port", str(caught.exception))
+
+
 class RunOnceTests(unittest.TestCase):
     """run_once end to end with ABS and Hardcover stubbed at the module boundary."""
 
@@ -666,7 +715,8 @@ class RunOnceTests(unittest.TestCase):
         for patcher in (mock.patch.dict(os.environ, env, clear=True),
                         mock.patch("builtins.print"),
                         mock.patch.object(cli.abs_source, "fetch_series",
-                                          return_value=[owned("Saga of Tests ü", asin="B000000001")])):
+                                          return_value=[owned("Saga of Tests ü", asin="B000000001")]),
+                        mock.patch.object(cli.preflight, "request_json", fake_abs)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -687,7 +737,7 @@ class RunOnceTests(unittest.TestCase):
         def expired(url, token, body):
             return {"errors": [{"message": "JWTExpired", "extensions": {"code": "invalid-jwt"}}]}
         os.environ["CACHE_DAYS"] = "0"  # force lookups
-        self.assertEqual(self.go(expired), 1)
+        self.assertEqual(self.go(expired), 2)  # caught by the key check: configuration error
         self.assertEqual((self.dir / "report.txt").read_text(), before)
         db = sqlite3.connect(self.dir / "cache.db")
         self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
@@ -731,6 +781,26 @@ class RunOnceTests(unittest.TestCase):
         finally:
             held.close()
 
+    def test_rejected_key_stops_before_reading_library(self):
+        os.environ["ABS_API_KEY"] = "bad"
+        with mock.patch.object(cli.abs_source, "fetch_series") as fetch:
+            self.assertEqual(self.go(), 2)
+        fetch.assert_not_called()
+        self.assertFalse((self.dir / "report.txt").exists())
+
+    def test_run_logs_key_check(self):
+        self.assertEqual(self.go(), 0)
+        report = (self.dir / "report.txt").read_text()
+        self.assertIn("Audiobookshelf 2.33.1 at http://abs: key OK (user eric)", report)
+        self.assertIn("Hardcover: key OK (user reader)", report)
+
+    def test_check_option(self):
+        with mock.patch.object(cli, "Hardcover", lambda token: client()):
+            self.assertEqual(cli.main(os.environ, argv=["--check"]), 0)
+            os.environ["ABS_API_KEY"] = "bad"
+            self.assertEqual(cli.main(os.environ, argv=["--check"]), 2)
+        self.assertFalse((self.dir / "report.txt").exists())
+
     def test_unopenable_cache_is_configuration_error(self):
         (self.dir / "cache.db").mkdir()
         self.assertEqual(self.go(), 2)
@@ -760,7 +830,19 @@ class ScheduleTests(unittest.TestCase):
 
     def test_restart_waits_for_rest_of_interval(self):
         self.record_run(1_000_000)
-        self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 3600), (2, [4 * 3600]))
+        with mock.patch.object(cli, "check_keys", return_value=0) as check:
+            self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 3600), (2, [4 * 3600]))
+        check.assert_called_once()
+
+    def test_restart_with_bad_key_stops_instead_of_waiting(self):
+        self.record_run(1_000_000)
+        with mock.patch.object(cli, "check_keys", return_value=2):
+            self.assertEqual(self.go("5", [], lambda: 1_000_000 + 3600), (2, []))
+
+    def test_restart_with_unreachable_service_still_waits(self):
+        self.record_run(1_000_000)
+        with mock.patch.object(cli, "check_keys", return_value=1):
+            self.assertEqual(self.go("5", [2], lambda: 1_000_000 + 3600), (2, [4 * 3600]))
 
     def test_run_on_start_skips_the_wait(self):
         self.record_run(1_000_000)

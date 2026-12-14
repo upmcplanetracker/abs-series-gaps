@@ -4,6 +4,7 @@ Options (for one-off runs next to the service, e.g. via `podman exec`):
   --once    run a single pass now, whatever RUN_INTERVAL_HOURS says
   --fresh   delete cache.db first (Hardcover lookups and NEW history), then run once
   --review  run once, then go through each [CHECK] and save pins or ignores (needs -it)
+  --check   only test ABS_URL and both API keys, then exit (0 ok, 1 unreachable, 2 key rejected)
 """
 
 import datetime
@@ -17,7 +18,7 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import abs_source, config as config_module, review as review_module
+from . import abs_source, config as config_module, preflight, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
@@ -73,7 +74,7 @@ def _write_report(path, lines):
         os.close(directory)
 
 
-USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review]"
+USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review] [--check]"
 DB_FILES = ("cache.db", "cache.db-journal", "cache.db-wal", "cache.db-shm")
 
 
@@ -129,8 +130,14 @@ def _locked_run(config, interactive=False):
 
     try:
         emit(f"Run started {stamp()}")
-        series = abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
         client = Hardcover(config.hardcover_token)
+        try:
+            for line in preflight.check(config, client):
+                emit(line)
+        except preflight.KeyProblem as err:
+            print(f"{stamp()} configuration error: {err}", file=sys.stderr)
+            return 2
+        series = abs_source.fetch_series(config.abs_url, config.abs_token, config.libraries)
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,
@@ -172,6 +179,25 @@ def _review(checks, directory, client):
               "(run --once to see them now).", flush=True)
 
 
+def check_keys():
+    """--check: test the connection and both keys without a run or the run lock."""
+    try:
+        config = config_module.load()
+    except (ValueError, OSError) as err:
+        print(f"{stamp()} configuration error: {err}", file=sys.stderr)
+        return 2
+    try:
+        for line in preflight.check(config, Hardcover(config.hardcover_token)):
+            print(line, flush=True)
+    except preflight.KeyProblem as err:
+        print(f"configuration error: {err}", file=sys.stderr)
+        return 2
+    except ApiError as err:
+        print(f"check failed: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _first_wait(env, hours, clock):
     """(seconds left of the interval since the last complete run, its time).
 
@@ -194,7 +220,7 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     unless RUN_ON_START is true.
     """
     options = set(argv)
-    if options - {"--once", "--fresh", "--review"}:
+    if options - {"--once", "--fresh", "--review", "--check"}:
         print(USAGE, file=sys.stderr)
         return 2
     if "--review" in options and not sys.stdin.isatty():
@@ -212,6 +238,8 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
         return 2
+    if "--check" in options:
+        return check_keys()
     if options:
         # Flags never persist: a one-off run, then exit, even in a looping container's env.
         return run_once(fresh="--fresh" in options, interactive="--review" in options)
@@ -220,6 +248,9 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     elif hours:
         wait, last = _first_wait(env, hours, clock)
         if wait:
+            # Test the keys now rather than when the wait ends, so a bad key shows at startup.
+            if check_keys() == 2:
+                return 2
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
             sleep(wait)
