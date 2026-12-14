@@ -2,6 +2,10 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.4.1
+
+- A Calibre library with no `metadata.db` (wrong mount or path) is skipped with a warning instead of stopping the service, as long as Audiobookshelf or another library is left. Calibre only with nothing found is still a configuration error.
+
 ## 0.4.0
 
 - Calibre: set `CALIBRE_LIBRARY` to a Calibre library folder mounted read-only (`/calibre`). Its `metadata.db` is read directly; Calibre doesn't need to run. Use Audiobookshelf, Calibre or both: series are merged by name into one report, and a book counts as owned if it is in either. Calibre's ISBNs and Amazon IDs are used for matching. Books with no file (wishlist entries) don't count.

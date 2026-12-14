@@ -29,8 +29,17 @@ def check(config, client, get=None):
     lines = []
     if config.uses_abs:
         lines += _abs(config, get or request_json)
-    for path in config.calibre_libraries or []:
-        lines.append(_calibre(path))
+    libraries = config.calibre_libraries or []
+    missing = []
+    for path in libraries:
+        try:
+            lines.append(_calibre(path))
+        except calibre_source.LibraryMissing as err:
+            missing.append(err)
+            lines.append(f"warning: {err}; skipping it (check the volume mount and CALIBRE_LIBRARY)")
+    # Only a configuration error when nothing at all is left to read.
+    if missing and not config.uses_abs and len(missing) == len(libraries):
+        raise KeyProblem("; ".join(str(err) for err in missing))
 
     try:
         reply = client.query(ME, {})
@@ -46,11 +55,9 @@ def check(config, client, get=None):
 
 
 def _calibre(path):
-    """One line per Calibre library; a missing library is a configuration error."""
+    """One line per Calibre library; raises LibraryMissing if it isn't there."""
     try:
         books, series = calibre_source.summary(path)
-    except calibre_source.LibraryMissing as err:
-        raise KeyProblem(str(err)) from None
     except sqlite3.Error as err:
         # Locked or being rewritten by Calibre: a failed run, retried later.
         raise ApiError(f"cannot read Calibre library {path}: {err}") from None

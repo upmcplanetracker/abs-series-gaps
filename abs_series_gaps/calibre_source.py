@@ -126,8 +126,15 @@ def summary(path):
 
 
 def fetch_series(paths):
-    """All series of all configured libraries (merged by the caller)."""
+    """All series of all configured libraries (merged by the caller).
+
+    A library that isn't there is skipped: the startup check has already warned,
+    or stopped the run when no source was left.
+    """
     out = []
     for path in paths:
-        out.extend(read(path))
+        try:
+            out.extend(read(path))
+        except LibraryMissing:
+            continue
     return out

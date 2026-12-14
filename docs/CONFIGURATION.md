@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.0 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.1 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -65,6 +65,7 @@ CALIBRE_LIBRARY=/calibre
 - Only books with at least one file count; a record with no file (often a wishlist entry) is not owned.
 - ISBNs and Amazon IDs from Calibre's identifiers are used for matching, which helps a lot; series number comes from the series index.
 - The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
+- A library with no `metadata.db` (wrong mount or path) is skipped with a warning while another source is left; with nothing left to read it is a configuration error (exit 2). The mount target and `CALIBRE_LIBRARY` must be the same path.
 - The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval.
 
 ## Lists
@@ -134,7 +135,7 @@ Calibre library /calibre: 412 books in 96 series
 Hardcover: key OK (user rickined)
 ```
 
-- A rejected, expired or under-scoped key, or a `CALIBRE_LIBRARY` with no `metadata.db`, stops with a configuration error (exit 2) that names the setting. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
+- A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names the setting. A `CALIBRE_LIBRARY` with no `metadata.db` only warns, unless it was the only source. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
 - An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.
 - After a restart, loop mode checks the keys at once, even when the next run is hours away.
 - Audiobookshelf older than 2.26.0 gets a warning.

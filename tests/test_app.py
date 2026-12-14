@@ -1258,9 +1258,23 @@ class CalibreTests(unittest.TestCase):
         lines = preflight_module.check(conf, client(), get=no_abs)
         self.assertEqual(lines, [f"Calibre library {self.tmp.name}: 4 books in 3 series",
                                  "Hardcover: key OK (user reader)"])
+        # Calibre only and nothing there: nothing to read, configuration error.
         conf.calibre_libraries = [str(self.dir / "gone")]
         with self.assertRaises(preflight_module.KeyProblem):
             preflight_module.check(conf, client(), get=no_abs)
+        # Another library still there: warn and go on.
+        conf.calibre_libraries = [str(self.dir / "gone"), self.tmp.name]
+        lines = preflight_module.check(conf, client(), get=no_abs)
+        self.assertTrue(lines[0].startswith("warning: CALIBRE_LIBRARY: no metadata.db at"))
+        self.assertEqual(len(calibre_source.fetch_series(conf.calibre_libraries)), 3)
+
+    def test_missing_calibre_with_abs_warns_and_keeps_going(self):
+        conf = settings(CALIBRE_LIBRARY=str(self.dir / "gone"))
+        lines = preflight_module.check(conf, client(), get=fake_abs)
+        self.assertEqual(lines[0], "Audiobookshelf 2.33.1 at http://abs: key OK (user eric)")
+        self.assertIn("skipping it", lines[1])
+        self.assertEqual(lines[2], "Hardcover: key OK (user reader)")
+        self.assertEqual(calibre_source.fetch_series(conf.calibre_libraries), [])
 
     def test_abs_formats(self):
         self.assertEqual(abs_source.formats({"numAudioFiles": 1}), frozenset({"audio"}))
