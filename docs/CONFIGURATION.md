@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.2 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.3.3 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -37,7 +37,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
 | `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` (up to `8760`) repeats `N` hours after each complete run |
 | `RUN_ON_START` | `false` | `true` runs at every container start instead of resuming the schedule (see below) |
-| `DEBUG` | `false` | `true` logs every API request and raw reply to stderr (shortened; keys are never logged) |
+| `DEBUG` | `false` | `true` logs every API request and raw reply to stderr (shortened; credential fields are redacted) |
 | `TZ` | `UTC` | IANA name such as `America/New_York`; used for log times and release dates |
 | `LIBRARIES` | all | ABS book library names, `;` separated |
 | `IGNORE_SERIES` | none | Series names, `;` separated; or [`ignore-series.txt`](#lists) |
@@ -92,7 +92,7 @@ Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes 
 
 ## Report
 
-Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time. Series with something to report get a block: name and author, the ABS name if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
+Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the ABS name if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
 
 | Tag | Meaning |
 |---|---|
@@ -131,7 +131,7 @@ Hardcover: key OK (user rickined)
 
 ## Debugging
 
-`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Keys are never logged, so the output is safe to paste into an issue. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
+`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Request headers (your keys) are never logged, and credential fields inside replies (such as the token in Audiobookshelf's `/api/me`) are replaced with `[redacted]`. Still read a log before posting it publicly. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
 
 ```bash
 podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fresh 2>&1 | tee debug.log
@@ -157,7 +157,9 @@ podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fr
 - Folder-style ABS series names are cleaned first: `William Gibson-Sprawl[1-3]` becomes `Sprawl`, `Robert A. Heinlein-Juveniles-#6-The Rolling Stones` becomes `Juveniles`, `Harry Potter (Full-Cast Editions)` becomes `Harry Potter`. ABS series that clean to the same name are merged. `PINS` and `IGNORE_SERIES` accept the cleaned or the ABS name.
 - Trailing words like Series, Trilogy and Sequence are ignored when comparing names, so `Sprawl Trilogy Series` matches Hardcover's `Sprawl`, and ABS series differing only by them are merged.
 - Folder-style titles are cleaned (`Bridge, Book 2 - Idoru` becomes *Idoru*), and their number is used when ABS has no sequence.
-- With the same author, a Hardcover name that contains yours or is contained in it counts as a match (`Juveniles` / `Heinlein's Juveniles`). A Hardcover series by a different author is never offered as a guess.
+- With the same author, a Hardcover name that contains yours or is contained in it counts as a match (`Juveniles` / `Heinlein's Juveniles`). A Hardcover series by a different author is never offered as a guess. Every author and co-author of your books counts.
+- A name ending in Trilogy, Series and similar is also looked up without it (`Bridge Trilogy` → `Bridge`). Search results with no books are skipped.
+- A series found by name that contains none of your books that Hardcover identified (by ASIN/ISBN) is reported for review instead, suggesting the series those books are actually in.
 - A series is identified by the ASIN/ISBN of your books, then exact name plus author, then search plus author.
 - A book counts as owned if its Hardcover ID, series number or title matches. Audio or ebook both count.
 - Series with the same name in different libraries are merged.

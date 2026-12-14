@@ -1,5 +1,6 @@
 """Records shared between the sources, the matcher and the report."""
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -25,11 +26,21 @@ class Series:
 
     @property
     def author(self):
-        """First listed author of the first book that has one."""
+        """First listed author of the first book that has one (for display)."""
         for book in self.books:
             if book.author:
                 return book.author.split(",")[0].strip()
         return ""
+
+    @property
+    def authors(self):
+        """Every author of every book; co-authors count ("Brian Herbert, Kevin J. Anderson")."""
+        names = set()
+        for book in self.books:
+            for name in re.split(r",|&|\band\b", book.author or ""):
+                if name.strip():
+                    names.add(name.strip())
+        return names
 
 
 @dataclass

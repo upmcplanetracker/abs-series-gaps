@@ -14,7 +14,7 @@ Environment=RUN_INTERVAL_HOURS=24
 Environment=TZ=America/New_York
 # Run at every start instead of waiting for the schedule.
 #Environment=RUN_ON_START=true
-# Log every API request and raw reply (no keys).
+# Log every API request and raw reply (credentials redacted).
 #Environment=DEBUG=true
 # Optional settings, see docs/CONFIGURATION.md
 #Environment="LIBRARIES=Audiobooks;Ebooks"

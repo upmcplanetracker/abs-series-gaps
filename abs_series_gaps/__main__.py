@@ -141,6 +141,8 @@ def _locked_run(config, interactive=False):
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,
+            # Progress lines go to the log only, not into report.txt.
+            progress=lambda line: print(line, flush=True),
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report

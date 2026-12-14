@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -19,14 +20,26 @@ USER_AGENT = f"abs-series-gaps/{__version__} (+{HOMEPAGE})"
 TRANSIENT = (OSError, http.client.HTTPException, ValueError)
 
 
-# Set by DEBUG=true: every request and raw reply goes to stderr, without credentials.
+# Set by DEBUG=true: every request and raw reply goes to stderr; credential fields are redacted.
 DEBUG = False
 # Replies are cut here; ABS series pages can be megabytes.
 DEBUG_LIMIT = 4000
 
 
+# Credentials that appear inside replies (ABS /api/me returns the user's own token).
+_SECRET = re.compile(
+    r'("(?:token|accessToken|refreshToken|apiKey|api_key|password|secret)"\s*:\s*)"[^"]*"', re.IGNORECASE
+)
+
+
+def redact(text):
+    """Replace the values of credential fields in JSON text with [redacted]."""
+    return _SECRET.sub(r'\1"[redacted]"', text)
+
+
 def _debug(message):
     if DEBUG:
+        message = redact(message)
         text = message if len(message) <= DEBUG_LIMIT else message[:DEBUG_LIMIT] + f" ... ({len(message)} chars)"
         print(f"debug: {text}", file=sys.stderr, flush=True)
 

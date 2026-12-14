@@ -104,7 +104,9 @@ class Hardcover:
         results = (self.query(SEARCH, {"query": text}).get("search") or {}).get("results")
         hits = results.get("hits") if isinstance(results, dict) else None
         docs = [h.get("document") for h in hits or [] if isinstance(h, dict)]
-        return [d for d in docs if isinstance(d, dict) and str(d.get("id", "")).isdecimal()]
+        # Search ranks empty duplicates ("Bridge Trilogy", 0 books) as high as the real series.
+        return [d for d in docs if isinstance(d, dict) and str(d.get("id", "")).isdecimal()
+                and d.get("books_count") != 0]
 
     def series_books(self, series_id):
         """{name, slug, author, books} for one series, or None if unknown."""

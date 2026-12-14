@@ -62,7 +62,7 @@ def run_on_start(env=os.environ):
 
 
 def debug(env=os.environ):
-    """DEBUG: log every API request and raw reply (credentials are never logged)."""
+    """DEBUG: log every API request and raw reply (headers never, credential fields redacted)."""
     return _flag(env, "DEBUG", False)
 
 
