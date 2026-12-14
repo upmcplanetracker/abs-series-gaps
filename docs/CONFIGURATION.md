@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.0 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.1 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -61,10 +61,12 @@ Volume=/path/to/Calibre Library:/calibre:ro      # Quadlet
 CALIBRE_LIBRARY=/calibre
 ```
 
-- Use Audiobookshelf, Calibre or both. With both, series are merged by name into one report: a book counts as owned if it is in either.
+- Use Audiobookshelf, Calibre or both. With both, series are merged by name into one report: a book counts as owned if it is in either, and `have:` shows where each copy is.
+- Adding a source later: after the restart, loop mode runs at once instead of waiting for the schedule (`New source since the last run (Calibre /calibre): running now`). That run shows no `NEW` markers, so a whole new library isn't flagged as new; later runs mark new gaps as usual. Series that didn't change are still served from the cache.
 - Only books with at least one file count; a record with no file (often a wishlist entry) is not owned.
 - ISBNs and Amazon IDs from Calibre's identifiers are used for matching, which helps a lot; series number comes from the series index.
 - The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
+- A library with no `metadata.db` (wrong mount or path) is skipped with a warning while another source is left; with nothing left to read it is a configuration error (exit 2). The mount target and `CALIBRE_LIBRARY` must be the same path.
 - The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval.
 
 ## Lists
@@ -111,7 +113,7 @@ Hardcover results are cached for `CACHE_DAYS`, so frequent runs see ABS changes 
 
 Each run is stamped with local date, time and zone at start and finish; loop mode also logs the next run time, and while it waits it logs a line every hour (`Waiting: next run in 23 hours, at 2026-12-15 15:31 EST`) so the log shows the container is still alive. Each series block header shows progress (`[12/287 · 0:41 elapsed · ETA 15:31, 9 min left]`), and every 10 series with nothing to report a `-- 20/287 · ...` line goes to the log (not to `report.txt`). The ETA settles once uncached series start; cached ones are almost instant. Series with something to report get a block: name and author, the library's own name for it if it was cleaned up, the books you have, the Hardcover series link, then one line per finding. Fully owned series are only counted in the summary.
 
-When the library holds both audiobooks and ebooks (ABS can hold both, and Calibre adds ebooks), each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. A book you own in either format is never `[MISSING]`. With only one format, the tags are left out.
+When the library holds both audiobooks and ebooks, each title on the `have:` line says which you have: `#1 Virtual Light (audio+ebook), #2 Idoru (ebook)`. When both Audiobookshelf and Calibre are read, it also says where each copy is: `#2 Idoru (ABS audio + Calibre ebook)`. A book you own in either format or source is never `[MISSING]`. With one format and one source, the tags are left out.
 
 | Tag | Meaning |
 |---|---|
@@ -132,9 +134,13 @@ Every run starts by checking each source and Hardcover, before reading the libra
 Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
 Calibre library /calibre: 412 books in 96 series
 Hardcover: key OK (user rickined)
+Audiobookshelf: 287 books in 21 series
+Both sources merged: 112 series to check
 ```
 
-- A rejected, expired or under-scoped key, or a `CALIBRE_LIBRARY` with no `metadata.db`, stops with a configuration error (exit 2) that names the setting. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
+The Audiobookshelf count comes after the check, once the library has been read. Counts are books that belong to a series; standalone books aren't read.
+
+- A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names the setting. A `CALIBRE_LIBRARY` with no `metadata.db` only warns, unless it was the only source. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
 - An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.
 - After a restart, loop mode checks the keys at once, even when the next run is hours away.
 - Audiobookshelf older than 2.26.0 gets a warning.

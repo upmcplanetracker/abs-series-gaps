@@ -22,6 +22,8 @@ class Store:
             self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at REAL, value TEXT)")
             self._db.execute("CREATE TABLE IF NOT EXISTS gaps (book_id INTEGER PRIMARY KEY)")
             self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
+            # The sources the last complete run read ("abs", "calibre:/calibre").
+            self._db.execute("CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY)")
             if self._db.execute("PRAGMA user_version").fetchone()[0] != CACHE_VERSION:
                 with self._db:
                     self._db.execute("DELETE FROM cache")
@@ -66,6 +68,29 @@ class Store:
         except sqlite3.Error:
             return None
 
+    @staticmethod
+    def last_sources(path):
+        """Sources of the last complete run, or None if there was none.
+
+        Databases from before sources were recorded only ever read Audiobookshelf.
+        """
+        if not Path(path).exists():
+            return None
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            try:
+                if db.execute("SELECT 1 FROM runs").fetchone() is None:
+                    return None
+                try:
+                    names = {row[0] for row in db.execute("SELECT name FROM sources")}
+                except sqlite3.OperationalError:  # no such table: written before 0.4.1
+                    names = set()
+                return names or {"abs"}
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return None
+
     def _fresh(self, at):
         # A timestamp in the future means the clock went back: do not trust it.
         return 0 <= self._clock() - at < self._max_age
@@ -94,9 +119,12 @@ class Store:
         """Close the database, discarding anything uncommitted."""
         self._db.close()
 
-    def finish(self):
-        """Commit the run and close the database."""
+    def finish(self, sources=()):
+        """Commit the run, with the sources it read, and close the database."""
         with self._db:
             self._db.executemany("INSERT OR IGNORE INTO gaps VALUES (?)", self._new)
             self._db.execute("INSERT INTO runs VALUES (?)", (self._clock(),))
+            if sources:
+                self._db.execute("DELETE FROM sources")
+                self._db.executemany("INSERT INTO sources VALUES (?)", [(s,) for s in sorted(sources)])
         self._db.close()

@@ -1258,9 +1258,23 @@ class CalibreTests(unittest.TestCase):
         lines = preflight_module.check(conf, client(), get=no_abs)
         self.assertEqual(lines, [f"Calibre library {self.tmp.name}: 4 books in 3 series",
                                  "Hardcover: key OK (user reader)"])
+        # Calibre only and nothing there: nothing to read, configuration error.
         conf.calibre_libraries = [str(self.dir / "gone")]
         with self.assertRaises(preflight_module.KeyProblem):
             preflight_module.check(conf, client(), get=no_abs)
+        # Another library still there: warn and go on.
+        conf.calibre_libraries = [str(self.dir / "gone"), self.tmp.name]
+        lines = preflight_module.check(conf, client(), get=no_abs)
+        self.assertTrue(lines[0].startswith("warning: CALIBRE_LIBRARY: no metadata.db at"))
+        self.assertEqual(len(calibre_source.fetch_series(conf.calibre_libraries)), 3)
+
+    def test_missing_calibre_with_abs_warns_and_keeps_going(self):
+        conf = settings(CALIBRE_LIBRARY=str(self.dir / "gone"))
+        lines = preflight_module.check(conf, client(), get=fake_abs)
+        self.assertEqual(lines[0], "Audiobookshelf 2.33.1 at http://abs: key OK (user eric)")
+        self.assertIn("skipping it", lines[1])
+        self.assertEqual(lines[2], "Hardcover: key OK (user reader)")
+        self.assertEqual(calibre_source.fetch_series(conf.calibre_libraries), [])
 
     def test_abs_formats(self):
         self.assertEqual(abs_source.formats({"numAudioFiles": 1}), frozenset({"audio"}))
@@ -1272,7 +1286,7 @@ class CalibreTests(unittest.TestCase):
 
     def test_merged_library_tags_formats_once_per_title(self):
         audio = [Series("Bridge Trilogy", [OwnedBook("Idoru", "2", author="William Gibson",
-                                                     formats=frozenset({"audio"}))])]
+                                                     formats=frozenset({"audio"}), source="ABS")])]
         audio[0].raw_names.add("Bridge Trilogy")
         series = merge(audio, calibre_source.read(self.tmp.name))
         bridge = next(s for s in series if s.name == "Bridge Trilogy")
@@ -1280,6 +1294,57 @@ class CalibreTests(unittest.TestCase):
         have = _have(bridge, True)
         self.assertEqual(have, "   have: #1 Virtual Light (audio+ebook), #2 Idoru (audio+ebook)")
         self.assertEqual(_have(bridge, False), "   have: #1 Virtual Light, #2 Idoru")
+        self.assertEqual(_have(bridge, True, True),
+                         "   have: #1 Virtual Light (Calibre audio+ebook), #2 Idoru (ABS audio + Calibre ebook)")
+        self.assertEqual(_have(bridge, False, True), "   have: #1 Virtual Light (Calibre), #2 Idoru (ABS + Calibre)")
+
+    def test_sources_are_recorded_per_run(self):
+        path = self.dir / "cache.db"
+        self.assertIsNone(Store.last_sources(path))
+        legacy = sqlite3.connect(path)
+        legacy.execute("CREATE TABLE runs (at REAL)")
+        legacy.execute("INSERT INTO runs VALUES (1)")
+        legacy.commit()
+        legacy.close()
+        self.assertEqual(Store.last_sources(path), {"abs"})  # before 0.4.1: ABS only
+        store = Store(path, 7)
+        store.finish({"abs", f"calibre:{self.tmp.name}"})
+        self.assertEqual(Store.last_sources(path), {"abs", f"calibre:{self.tmp.name}"})
+
+    def test_added_source_runs_now_instead_of_waiting(self):
+        conf_dir = self.dir / "config"
+        conf_dir.mkdir()
+        store = Store(conf_dir / "cache.db", 7, clock=lambda: 1_000_000)
+        store.finish({"abs"})
+        env = {"ABS_URL": "http://abs", "ABS_API_KEY": "k", "HARDCOVER_TOKEN": "h",
+               "RUN_INTERVAL_HOURS": "24", "CONFIG_DIR": str(conf_dir)}
+        for extra, expected in (({}, [3600] * 23), ({"CALIBRE_LIBRARY": self.tmp.name}, []),
+                                ({"CALIBRE_LIBRARY": str(self.dir / "gone")}, [3600] * 23)):
+            waits = []
+            with mock.patch.object(cli, "check_keys", return_value=0), \
+                    mock.patch.object(cli, "run_once", side_effect=[2]), mock.patch("builtins.print"):
+                cli.main({**env, **extra}, waits.append, lambda: 1_000_000 + 3600)
+            self.assertEqual(waits, expected, extra)
+
+    def test_first_run_with_new_source_has_no_new_markers(self):
+        conf_dir = self.dir / "config"
+        env = {"ABS_URL": "http://abs", "ABS_API_KEY": "k", "HARDCOVER_TOKEN": "h",
+               "CONFIG_DIR": str(conf_dir)}
+        abs_series = [owned("Saga of Tests", asin="B000000001")]
+        with mock.patch.object(cli, "Hardcover", lambda token: client()), mock.patch("builtins.print"), \
+                mock.patch.object(cli.abs_source, "fetch_series", return_value=abs_series), \
+                mock.patch.object(cli.preflight, "request_json", fake_abs):
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(cli.run_once(), 0)
+            with mock.patch.dict(os.environ, {**env, "CALIBRE_LIBRARY": self.tmp.name}, clear=True):
+                self.assertEqual(cli.run_once(), 0)
+                report = (conf_dir / "report.txt").read_text()
+                self.assertIn(f"First run with Calibre {self.tmp.name}: no NEW markers this run", report)
+                self.assertIn("Audiobookshelf: 1 book in 1 series", report)
+                self.assertIn("Both sources merged: 4 series to check", report)
+                self.assertNotIn("  NEW", report)
+                self.assertEqual(cli.run_once(), 0)  # recorded: an ordinary run now
+                self.assertNotIn("First run with", (conf_dir / "report.txt").read_text())
 
     def test_run_once_calibre_only(self):
         env = {"HARDCOVER_TOKEN": "h", "CALIBRE_LIBRARY": self.tmp.name,
