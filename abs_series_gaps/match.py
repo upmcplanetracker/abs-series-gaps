@@ -29,11 +29,15 @@ def _identifier_match(series, client):
     owned_ids, names, voters = set(), {}, {}
     for edition in editions:
         book = edition["book"]
+        if not isinstance(book.get("id"), int):
+            continue
         owned_ids.add(book["id"])
-        for entry in book["book_series"]:
-            found = entry["series"]
-            series_id = found["canonical_id"] or found["id"]
-            names.setdefault(series_id, found["name"])
+        for entry in book.get("book_series") or []:
+            found = entry.get("series") if isinstance(entry, dict) else None
+            series_id = isinstance(found, dict) and (found.get("canonical_id") or found.get("id"))
+            if not isinstance(series_id, int):
+                continue
+            names.setdefault(series_id, found.get("name") or "")
             voters.setdefault(series_id, set()).add(book["id"])
     if not voters:
         return None, False, frozenset(owned_ids)

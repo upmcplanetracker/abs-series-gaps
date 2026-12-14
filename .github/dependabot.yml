@@ -5,10 +5,21 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Skip releases younger than a week: most bad or hijacked releases are pulled by then.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope

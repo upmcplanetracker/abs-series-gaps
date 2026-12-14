@@ -3,14 +3,25 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Called by publish.yml so no image is built from untested code.
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same PR cancels the older run; called runs are never cancelled.
+  group: test-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
-      - run: python -m unittest discover -s tests -v
+          # Same as the image (Dockerfile FROM).
+          python-version: "3.15"
+          allow-prereleases: true
+      - run: python -W error::ResourceWarning -m unittest discover -s tests -v

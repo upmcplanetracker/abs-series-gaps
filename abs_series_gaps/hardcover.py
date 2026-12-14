@@ -2,12 +2,16 @@
 
 import time
 
-from .http import ApiError, request_json
+from .http import ApiError, expect, request_json
 from .models import CatalogBook
 
 URL = "https://api.hardcover.app/v1/graphql"
 # Free plan is 60 requests/minute; stay just under it.
 MIN_INTERVAL = 1.1
+# Identifiers per editions query; each usually matches one edition, far under the row limit.
+BATCH = 50
+# Hasura answers a bad, expired or under-scoped key with HTTP 200 and one of these codes.
+AUTH_CODES = {"invalid-jwt", "invalid-headers", "access-denied"}
 
 EDITIONS = """
 query Editions($where: editions_bool_exp!) {
@@ -59,46 +63,64 @@ class Hardcover:
                 self._sleep(delay)
         self._last = self._clock()
         self.requests += 1
-        reply = self._post(URL, self.token, {"query": query, "variables": variables})
-        if reply.get("errors") or "data" not in reply:
-            raise ApiError(f"Hardcover query failed: {reply.get('errors') or reply}")
+        reply = expect(self._post(URL, self.token, {"query": query, "variables": variables}),
+                       dict, "Hardcover reply")
+        errors = reply.get("errors")
+        if errors or not isinstance(reply.get("data"), dict):
+            codes = {(e.get("extensions") or {}).get("code") for e in errors or []
+                     if isinstance(e, dict)}
+            # 401 makes the run stop instead of failing every series one by one.
+            status = 401 if codes & AUTH_CODES else None
+            raise ApiError(f"Hardcover query failed: {errors or reply}", status)
         return reply["data"]
 
     def editions(self, asins, isbns):
-        """Editions matching any of the given ASINs or ISBNs."""
-        clauses = []
-        if asins:
-            clauses.append({"asin": {"_in": asins}})
+        """Editions matching any of the given ASINs or ISBNs.
+
+        Sent in batches so a long series cannot hit the query's row limit and
+        lose matches silently.
+        """
+        pairs = [("asin", a) for a in asins]
         for length, column in ((10, "isbn_10"), (13, "isbn_13")):
-            values = [i for i in isbns if len(i) == length]
-            if values:
-                clauses.append({column: {"_in": values}})
-        if not clauses:
-            return []
-        return self.query(EDITIONS, {"where": {"_or": clauses}})["editions"]
+            pairs += [(column, i) for i in isbns if len(i) == length]
+        found = []
+        for start in range(0, len(pairs), BATCH):
+            columns = {}
+            for column, value in pairs[start:start + BATCH]:
+                columns.setdefault(column, []).append(value)
+            clauses = [{column: {"_in": values}} for column, values in columns.items()]
+            rows = self.query(EDITIONS, {"where": {"_or": clauses}}).get("editions") or []
+            found += [r for r in rows if isinstance(r, dict) and isinstance(r.get("book"), dict)]
+        return found
 
     def series_by_name(self, name):
         """Series whose name matches exactly."""
-        return self.query(SERIES_BY_NAME, {"name": name})["series"]
+        rows = self.query(SERIES_BY_NAME, {"name": name}).get("series") or []
+        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), int)]
 
     def search_series(self, text):
-        """Fuzzy series search; returns the hit documents."""
-        results = self.query(SEARCH, {"query": text})["search"]["results"] or {}
-        return [hit["document"] for hit in results.get("hits", [])]
+        """Fuzzy series search; returns hit documents that carry a numeric id."""
+        results = (self.query(SEARCH, {"query": text}).get("search") or {}).get("results")
+        hits = results.get("hits") if isinstance(results, dict) else None
+        docs = [h.get("document") for h in hits or [] if isinstance(h, dict)]
+        return [d for d in docs if isinstance(d, dict) and str(d.get("id", "")).isdecimal()]
 
     def series_books(self, series_id):
         """(series name, numbered books) for one series, or None if unknown."""
-        rows = self.query(SERIES_BOOKS, {"id": series_id})["series"]
+        rows = self.query(SERIES_BOOKS, {"id": series_id}).get("series")
         if not rows:
             return None
-        books = [
-            CatalogBook(
-                id=row["book"]["id"],
-                title=row["book"]["title"],
-                position=row["position"],
-                release_date=row["book"].get("release_date") or "",
-            )
-            for row in rows[0]["book_series"]
-            if row["position"] is not None
-        ]
-        return rows[0]["name"], books
+        books = []
+        for row in rows[0].get("book_series") or []:
+            book = row.get("book") if isinstance(row, dict) else None
+            # Deleted books come back as null; unnumbered ones have no position.
+            if not isinstance(book, dict) or not isinstance(row.get("position"), (int, float)):
+                continue
+            books.append(CatalogBook(
+                id=book["id"],
+                title=book.get("title") or "",
+                position=float(row["position"]),
+                # Only the date part: a time suffix would sort after "today".
+                release_date=(book.get("release_date") or "")[:10],
+            ))
+        return rows[0].get("name") or "", books

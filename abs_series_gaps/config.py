@@ -1,6 +1,7 @@
 """All settings come from environment variables."""
 
 import os
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,10 +35,33 @@ def _items(env, name):
     return [item.strip() for item in env.get(name, "").split(";") if item.strip()]
 
 
-def _number(value, name):
-    if not value.strip().isdigit():
+# One year; longer intervals overflow date arithmetic and sleep().
+MAX_INTERVAL_HOURS = 8760
+
+
+def _number(value, name, maximum=None):
+    """Whole number from ASCII-style decimal digits ("²" passes isdigit but not int)."""
+    value = value.strip()
+    if not value.isdecimal():
         raise ValueError(f"{name}: '{value}' is not a whole number")
-    return int(value)
+    number = int(value)
+    if maximum is not None and number > maximum:
+        raise ValueError(f"{name}: {number} is above the maximum of {maximum}")
+    return number
+
+
+def interval_hours(env=os.environ):
+    """RUN_INTERVAL_HOURS as an int; 0 (the default) means run once."""
+    return _number(env.get("RUN_INTERVAL_HOURS", "").strip() or "0",
+                   "RUN_INTERVAL_HOURS", MAX_INTERVAL_HOURS)
+
+
+def _url(value):
+    """ABS_URL must be absolute http(s); a bare host:port is a config error, not a network one."""
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(f"ABS_URL: '{value}' must start with http:// or https://")
+    return value
 
 
 def _flag(env, name, default):
@@ -74,7 +98,7 @@ def load(env=os.environ):
 
     ignore_books = env.get("IGNORE_BOOKS", "").replace(",", ";")
     return Config(
-        abs_url=values["ABS_URL"],
+        abs_url=_url(values["ABS_URL"]),
         abs_token=values["ABS_API_KEY"],
         hardcover_token=values["HARDCOVER_TOKEN"],
         directory=Path(env.get("CONFIG_DIR", "/config")),

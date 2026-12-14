@@ -1,12 +1,17 @@
 """Read series and owned books from Audiobookshelf (read-only)."""
 
 import re
+import sys
 
-from .http import request_json
+from .http import expect, request_json
 from .models import OwnedBook, Series
 from .text import normalize
 
 PAGE_SIZE = 100
+
+
+def _warn(message):
+    print(f"warning: {message}", file=sys.stderr, flush=True)
 
 
 def sequence_from(series_name_field, series_name):
@@ -17,7 +22,7 @@ def sequence_from(series_name_field, series_name):
 
 def to_owned(item, series_name):
     """Convert a minified ABS library item into an OwnedBook."""
-    meta = item.get("media", {}).get("metadata", {})
+    meta = (item.get("media") or {}).get("metadata") or {}
     return OwnedBook(
         title=meta.get("title") or "",
         sequence=sequence_from(meta.get("seriesName"), series_name),
@@ -27,31 +32,68 @@ def to_owned(item, series_name):
     )
 
 
-def fetch_series(base_url, token, libraries=(), get=request_json):
+def _library_series(base_url, token, lib, get, warn):
+    """Every series in one library, each once.
+
+    Without `sort`, ABS pages with LIMIT/OFFSET and no ORDER BY, so pages can
+    overlap or skip series. `addedAt` gives a stable order that only grows at
+    the end; IDs still guard against a series being returned twice.
+    """
+    seen, total, page = {}, None, 0
+    while True:
+        data = expect(get(
+            f"{base_url}/api/libraries/{lib['id']}/series"
+            f"?limit={PAGE_SIZE}&page={page}&sort=addedAt", token
+        ), dict, "ABS series page")
+        results = expect(data.get("results"), list, "ABS series results")
+        if isinstance(data.get("total"), int):
+            total = data["total"]
+        before = len(seen)
+        for raw in results:
+            if isinstance(raw, dict) and raw.get("name"):
+                seen.setdefault(raw.get("id") or raw["name"], raw)
+        page += 1
+        # A short page is the last; a page with nothing new means paging is ignored.
+        if len(results) < PAGE_SIZE or len(seen) == before:
+            break
+        if total is not None and page * PAGE_SIZE >= total:
+            break
+    if total is not None and len(seen) != total:
+        warn(f"library '{lib['name']}' reported {total} series but returned {len(seen)};"
+             " it may have changed during the run")
+    return seen.values()
+
+
+def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
     """Return all series in book libraries, merged by name across libraries.
 
     `libraries` optionally restricts the run to these library names.
     """
     wanted = {name.casefold() for name in libraries}
-    found = get(f"{base_url}/api/libraries", token)["libraries"]
-    books = [lib for lib in found if lib.get("mediaType") == "book"]
+    found = expect(expect(get(f"{base_url}/api/libraries", token), dict, "ABS libraries")
+                   .get("libraries"), list, "ABS library list")
+    books = [lib for lib in found if isinstance(lib, dict) and lib.get("mediaType") == "book"
+             and lib.get("id") and lib.get("name")]
     if wanted:
         missing = wanted - {lib["name"].casefold() for lib in books}
         if missing:
             raise ValueError(f"no such book library: {', '.join(sorted(missing))}")
         books = [lib for lib in books if lib["name"].casefold() in wanted]
 
-    merged = {}
+    merged, item_ids = {}, {}
     for lib in books:
-        page = 0
-        while True:
-            data = get(
-                f"{base_url}/api/libraries/{lib['id']}/series?limit={PAGE_SIZE}&page={page}", token
-            )
-            for raw in data["results"]:
-                series = merged.setdefault(normalize(raw["name"]), Series(raw["name"]))
-                series.books.extend(to_owned(item, raw["name"]) for item in raw.get("books", []))
-            page += 1
-            if not data["results"] or page * PAGE_SIZE >= data.get("total", 0):
-                break
+        for raw in _library_series(base_url, token, lib, get, warn):
+            key = normalize(raw["name"])
+            series = merged.setdefault(key, Series(raw["name"]))
+            seen_items = item_ids.setdefault(key, set())
+            for item in raw.get("books") or []:
+                if not isinstance(item, dict):
+                    continue
+                # The same library item listed twice would only add noise.
+                item_id = item.get("id")
+                if item_id:
+                    if item_id in seen_items:
+                        continue
+                    seen_items.add(item_id)
+                series.books.append(to_owned(item, raw["name"]))
     return sorted(merged.values(), key=lambda s: s.name.casefold())
