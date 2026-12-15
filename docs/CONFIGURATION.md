@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.4.2 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.5.0 \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -47,9 +47,45 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `INCLUDE_FRACTIONAL` | `false` | Prequels (#0) and novellas (#1.5) |
 | `INCLUDE_UPCOMING` | `true` | `[SOON]` lines |
 | `CACHE_DAYS` | `7` | How long Hardcover results are reused |
+| `NTFY_URL` | none | ntfy topic URL, e.g. `https://ntfy.sh/my-books` ([Notifications](#notifications)) |
+| `NTFY_TOKEN` or `NTFY_TOKEN_FILE` | none | ntfy access token, for a protected topic |
+| `APPRISE_URL` | none | Apprise API endpoint: `http://apprise:8000/notify/KEY` (saved config) or `http://apprise:8000/notify` with `APPRISE_TARGETS` |
+| `APPRISE_TARGETS` or `APPRISE_TARGETS_FILE` | none | Apprise URLs for the stateless endpoint, space or comma separated |
+| `APPRISE_TAG` | none | Tag(s) to notify in a saved Apprise config |
+| `WEBHOOK_URL` or `WEBHOOK_URL_FILE` | none | Any URL that takes a JSON `POST` |
+| `NOTIFY_ON` | `new` | `new`: only when a run finds `NEW` missing books; `missing`: whenever anything is missing; `always`: every complete run |
+| `NOTIFY_ERRORS` | `true` | Also notify when a run is aborted or a key is rejected |
 | `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt` and the run lock `.lock`; must be local disk (file locks) |
 
 In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`. For more than a few entries, use the list files below.
+
+## Notifications
+
+Optional. Set one or more targets; each complete run then sends one message, as `NOTIFY_ON` says. With the default `new`, you hear only about books that appeared since the last run (the same ones marked `NEW` in the report); the first run, and the first run with a new source, mark nothing `NEW`, so they stay quiet.
+
+```text
+abs-series-gaps: 2 new missing books in 2 series
+Sprawl · #3 Mona Lisa Overdrive (1988-10-01)
+https://hardcover.app/books/mona-lisa-overdrive
+A Court of Thorns and Roses · #6 A Court of Splintered Harmony (2026-05-05)
+https://hardcover.app/books/...
+
+Summary: 287 series, 241 complete, 14 missing books in 9 series, ...
+```
+
+Up to 10 books are listed with their Hardcover links; the rest are counted ("and 4 more in report.txt").
+
+| Target | Setting | Notes |
+|---|---|---|
+| ntfy | `NTFY_URL=https://ntfy.sh/my-books` | Self-hosted too (`http://ntfy:80/books`). Protected topic: `NTFY_TOKEN=tk_...`. Failures are sent with high priority. |
+| Apprise | `APPRISE_URL=http://apprise:8000/notify/abs` | Needs an [Apprise API](https://github.com/caronc/apprise-api) container; reaches everything Apprise supports (Discord, Telegram, Pushover, Gotify, email, ...). Use a saved config key, optionally `APPRISE_TAG`, or `APPRISE_URL=http://apprise:8000/notify` plus `APPRISE_TARGETS=discord://...`. |
+| Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
+
+- Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. In loop mode a failing run is retried, and notified, once per interval.
+- A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report, and the message is not sent again later.
+- `NTFY_TOKEN`, `APPRISE_TARGETS` and `WEBHOOK_URL` (Discord-style webhook URLs hold a token) are treated like API keys: masked in all output. The log names the target, not its URL (`Notified: ntfy, webhook (new)`).
+- Test the setup: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --notify-test` (or `docker compose run --rm abs-series-gaps --notify-test`). Exit 0 all delivered, 1 any failed, 2 none configured.
+- The container must reach the target: same network as your ntfy/Apprise container, or a URL it can resolve.
 
 ## Calibre
 
@@ -124,21 +160,28 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
 
-Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration, rejected key or unknown option.
+Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration, rejected key or unknown option. With [notifications](#notifications) set, a complete run can also send a message.
 
 ## Key check
 
 Every run starts by checking each source and Hardcover, before reading the library:
 
 ```text
+Run started 2026-12-15 11:20 EST (abs-series-gaps 0.5.0, Arch: amd64)
 Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
-Calibre library /calibre: 412 books in 96 series
 Hardcover: key OK (user rickined)
+Libraries: 1,709 items (Audiobookshelf 1,297, Calibre 412)
+   Audiobookshelf / Audiobooks: 1,234 items
+   Audiobookshelf / Ebooks: 56 items
+   Audiobookshelf / Podcasts: 7 items (podcast library, not checked)
+   Calibre /calibre: 412 books (380 in 96 series)
 Audiobookshelf: 287 books in 21 series
 Both sources merged: 112 series to check
 ```
 
-The Audiobookshelf count comes after the check, once the library has been read. Counts are books that belong to a series; standalone books aren't read.
+- `Arch:` is the image's platform (`amd64` or `arm64`); include the first lines when reporting a problem.
+- `Libraries:` is the size of each library: every item, in a series or not. Podcast libraries and book libraries left out by `LIBRARIES` are listed but marked "not checked". A Calibre book counts if it has at least one file. If Audiobookshelf won't give the counts, a warning replaces them; the run goes on. The same Calibre library added to Audiobookshelf is counted in both.
+- `Audiobookshelf: 287 books in 21 series` comes after the check, once the library has been read: only books that belong to a series are read.
 
 - A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names the setting. A `CALIBRE_LIBRARY` with no `metadata.db` only warns, unless it was the only source. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
 - An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.

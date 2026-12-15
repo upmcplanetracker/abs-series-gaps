@@ -15,6 +15,7 @@ docker compose logs -f
 |---|---|
 | Run now (one-shot) | `docker compose run --rm abs-series-gaps --once` |
 | Test URL and keys | `docker compose run --rm abs-series-gaps --check` |
+| Test notifications | `docker compose run --rm abs-series-gaps --notify-test` ([setup](CONFIGURATION.md#notifications)) |
 | Review checks | `docker compose run --rm abs-series-gaps --review` ([how](CONFIGURATION.md#review)) |
 | Start over | `docker compose run --rm abs-series-gaps --fresh` ([what it deletes](CONFIGURATION.md#starting-over)) |
 | Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run, or at once with `RUN_ON_START=true`) |

@@ -1,6 +1,6 @@
 # abs-series-gaps
 
-Lists books you are missing from series you partly own in [Audiobookshelf](https://github.com/advplyr/audiobookshelf) and/or [Calibre](https://calibre-ebook.com), using [Hardcover](https://hardcover.app) as the catalog. Runs once or every N hours; the report goes to the log. Read-only; downloads nothing.
+Lists books you are missing from series you partly own in [Audiobookshelf](https://github.com/advplyr/audiobookshelf) and/or [Calibre](https://calibre-ebook.com), using [Hardcover](https://hardcover.app) as the catalog. Runs once or every N hours; the report goes to the log, with optional ntfy, Apprise or webhook notifications. Read-only; downloads nothing.
 
 ```text
 == A Court of Thorns and Roses · Sarah J. Maas

@@ -4,7 +4,7 @@ One-shot CLI: list books missing from series partly owned in Audiobookshelf.
 
 ## Scope
 - In: ABS book libraries (audio and ebook), Hardcover catalog, log + report.txt, cache, ignore/pin settings via environment only, one-shot or built-in interval.
-- Out: web UI, Calibre, downloading, notifications, per-format gaps.
+- Out: web UI, downloading, per-format gaps. (Calibre added in 0.4.0, notifications in 0.5.0.)
 
 ## Flow
 ABS series (merged by name across libraries) -> resolve Hardcover series
@@ -111,3 +111,14 @@ Decisions (owner, 2026-12-14): read Calibre's `metadata.db` (read-only mount), m
 - Missing Calibre library: warning while another source is left; Calibre-only with nothing found stays exit 2.
 - Source changes: `sources` table (additive, no CACHE_VERSION bump) written by `finish()`; a database with runs but no table means ABS only. Loop restart with an added source skips the wait; that run sets `first_run` so no NEW flood. No cache wipe: the lookup key already includes the owned books.
 - `OwnedBook.source` ("ABS"/"Calibre"); `have:` tags per copy when the run reads more than one source.
+
+## 0.5.0: Arch line, library totals, notifications
+
+- `Run started` line ends with `Arch: amd64|arm64` (`platform.machine()` mapped to the Docker platform name), so shared logs say which image ran.
+- Key check adds a `Libraries:` block: total items per source and per library. ABS: `GET /api/libraries/{id}/items?limit=1` → `total` (every library, podcasts and libraries outside `LIBRARIES` marked "not checked"; `limit=0` means no limit in ABS, so 1). Calibre: books with at least one file, plus the existing in-series counts. Counting is cosmetic: an ABS error there is a warning, never a failed run.
+- Notifications (standard library only, no Apprise package in the image): `NTFY_URL` (+`NTFY_TOKEN`), `APPRISE_URL` (Apprise API server; `APPRISE_TARGETS` for its stateless endpoint, `APPRISE_TAG` for stateful keys), `WEBHOOK_URL` (generic JSON). Any number at once.
+  - `NOTIFY_ON`: `new` (default; only when a run finds `NEW` missing books), `missing` (any missing), `always` (every complete run). `NOTIFY_ERRORS` (default true): aborted runs and rejected keys.
+  - Sent after `finish()`, so only complete runs notify about books. A failed delivery is a warning: never changes the exit code or the report; not retried next run.
+  - `run(outcome=)` collects missing/soon books and summary counts; message: up to 10 books with Hardcover links, rest counted.
+  - Webhook URL, ntfy token and Apprise targets registered as secrets (Discord-style webhook URLs carry tokens); log names targets, never URLs.
+  - `--notify-test`: one test message to every target, exit 0 all delivered, 1 any failed, 2 none configured.

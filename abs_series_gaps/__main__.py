@@ -6,11 +6,14 @@ Options (for one-off runs next to the service, e.g. via `podman exec`):
   --review  run once, then go through each [CHECK] and save pins or ignores (needs -it)
   --check   only test ABS_URL and both API keys, then exit (0 ok, 1 unreachable, 2 key rejected)
   --health  container health check: 0 if the loop showed a sign of life in the last 2 hours
+  --notify-test  send a test message to every notification target (0 all delivered, 1 any failed,
+                 2 none configured)
 """
 
 import datetime
 import fcntl
 import os
+import platform
 import signal
 import sqlite3
 import sys
@@ -19,13 +22,13 @@ import traceback
 import zoneinfo
 from pathlib import Path
 
-from . import __version__, abs_source, calibre_source, health, preflight
+from . import __version__, abs_source, calibre_source, health, notify, preflight
 from . import config as config_module, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
 from .http import ApiError
 from .models import merge
-from .run import run
+from .run import Outcome, run
 from .store import Store
 
 
@@ -34,6 +37,16 @@ def stamp(hours=0, at=None):
     moment = datetime.datetime.fromtimestamp(time.time() if at is None else at, datetime.UTC)
     # Convert after adding, so the result is right across daylight saving changes.
     return (moment + datetime.timedelta(hours=hours)).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+
+
+# platform.machine() -> the Docker platform name the image was published for.
+ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv7l": "arm/v7"}
+
+
+def arch(machine=None):
+    """amd64, arm64, ... for the "Arch:" log field; the raw name if unknown."""
+    machine = platform.machine() if machine is None else machine
+    return ARCHES.get(machine.lower(), machine or "unknown")
 
 
 def valid_timezone(name):
@@ -77,7 +90,7 @@ def _write_report(path, lines):
         os.close(directory)
 
 
-USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review] [--check] [--health]"
+USAGE = "usage: python -m abs_series_gaps [--once] [--fresh] [--review] [--check] [--health] [--notify-test]"
 DB_FILES = ("cache.db", "cache.db-journal", "cache.db-wal", "cache.db-shm")
 
 
@@ -127,30 +140,47 @@ def _describe(names):
     return ", ".join("Audiobookshelf" if n == "abs" else f"Calibre {n.split(':', 1)[1]}" for n in sorted(names))
 
 
+def _notify_failure(config, text):
+    """Tell the notification targets a run failed, when NOTIFY_ERRORS allows."""
+    settings = config.notify
+    if settings and settings.targets and settings.errors:
+        notify.send(settings, notify.failure(f"{stamp()} {text}"))
+
+
+def _notify_run(config, outcome):
+    settings = config.notify
+    if settings and settings.targets:
+        message = notify.for_run(settings, outcome.books, outcome.summary, outcome.counts)
+        if message:
+            notify.send(settings, message)
+
+
 def _locked_run(config, interactive=False):
     try:
         store = Store.open(config.directory / "cache.db", config.cache_days,
                            lambda message: print(message, file=sys.stderr))
     except (sqlite3.Error, OSError) as err:
         print(f"{stamp()} configuration error: cannot open cache.db: {err}", file=sys.stderr)
+        _notify_failure(config, f"configuration error: cannot open cache.db: {err}")
         return 2
     if (config.directory / "config.toml").exists():
         print("warning: config.toml is no longer read; use environment variables", file=sys.stderr)
 
-    lines, checks = [], []
+    lines, checks, outcome = [], [], Outcome()
 
     def emit(line):
         print(line, flush=True)
         lines.append(line)
 
     try:
-        emit(f"Run started {stamp()} (abs-series-gaps {__version__})")
+        emit(f"Run started {stamp()} (abs-series-gaps {__version__}, Arch: {arch()})")
         client = Hardcover(config.hardcover_token)
         try:
             for line in preflight.check(config, client):
                 emit(line)
         except preflight.KeyProblem as err:
             print(f"{stamp()} configuration error: {err}", file=sys.stderr)
+            _notify_failure(config, f"configuration error: {err}")
             return 2
         sources = active_sources(config)
         before = Store.last_sources(config.directory / "cache.db")
@@ -174,6 +204,7 @@ def _locked_run(config, interactive=False):
             # Progress lines go to the log only, not into report.txt.
             progress=lambda line: print(line, flush=True),
             beat=lambda: health.touch(config.directory),
+            outcome=outcome,
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report
@@ -181,14 +212,18 @@ def _locked_run(config, interactive=False):
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
         store.finish(sources)
+        # After finish(): only a complete run reports books, and NEW is now recorded.
+        _notify_run(config, outcome)
         if interactive:
             _review(checks, config.directory, client)
     except (ApiError, ValueError, OSError, sqlite3.Error) as err:
         print(f"{stamp()} run aborted: {err}", file=sys.stderr)
+        _notify_failure(config, f"run aborted: {err}")
         return 1
-    except Exception:  # noqa: BLE001 - keep loop mode alive; the traceback is logged
+    except Exception as err:  # noqa: BLE001 - keep loop mode alive; the traceback is logged
         print(f"{stamp()} run aborted by an unexpected error:", file=sys.stderr)
         traceback.print_exc()
+        _notify_failure(config, f"run aborted by an unexpected error: {type(err).__name__}: {err}")
         return 1
     finally:
         store.close()
@@ -212,8 +247,12 @@ def _review(checks, directory, client):
               "(run --once to see them now).", flush=True)
 
 
-def check_keys():
-    """--check: test the connection and both keys without a run or the run lock."""
+def check_keys(notify_rejected=False):
+    """--check: test the connection and both keys without a run or the run lock.
+
+    `notify_rejected`: the service's startup check; a rejected key ends the
+    service, so the notification targets hear about it.
+    """
     try:
         config = config_module.load()
     except (ValueError, OSError) as err:
@@ -224,11 +263,28 @@ def check_keys():
             print(line, flush=True)
     except preflight.KeyProblem as err:
         print(f"configuration error: {err}", file=sys.stderr)
+        if notify_rejected:
+            _notify_failure(config, f"configuration error: {err}")
         return 2
     except ApiError as err:
         print(f"check failed: {err}", file=sys.stderr)
         return 1
     return 0
+
+
+def notify_test():
+    """--notify-test: one test message to every configured target."""
+    try:
+        config = config_module.load()
+    except (ValueError, OSError) as err:
+        print(f"{stamp()} configuration error: {err}", file=sys.stderr)
+        return 2
+    targets = config.notify.targets
+    if not targets:
+        print("no notification target set (NTFY_URL, APPRISE_URL or WEBHOOK_URL)", file=sys.stderr)
+        return 2
+    failed = notify.send(config.notify, notify.test(), lambda line: print(line, flush=True))
+    return 1 if failed else 0
 
 
 def _first_wait(env, hours, clock):
@@ -294,7 +350,7 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
         status, message = health.check(directory)
         print(message, flush=True)
         return status
-    if options - {"--once", "--fresh", "--review", "--check"}:
+    if options - {"--once", "--fresh", "--review", "--check", "--notify-test"}:
         print(USAGE, file=sys.stderr)
         return 2
     if "--review" in options and not sys.stdin.isatty():
@@ -314,6 +370,8 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
         return 2
     if "--check" in options:
         return check_keys()
+    if "--notify-test" in options:
+        return notify_test()
     if options:
         # Flags never persist: a one-off run, then exit, even in a looping container's env.
         return run_once(fresh="--fresh" in options, interactive="--review" in options)
@@ -323,7 +381,7 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
         wait, last = _first_wait(env, hours, clock)
         if wait:
             # Test the keys now rather than when the wait ends, so a bad key shows at startup.
-            if check_keys() == 2:
+            if check_keys(notify_rejected=True) == 2:
                 return 2
             added = _added_sources(env, directory)
             if added:

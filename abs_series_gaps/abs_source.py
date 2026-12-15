@@ -2,6 +2,7 @@
 
 import re
 import sys
+from typing import NamedTuple
 
 from .http import expect, request_json
 from .models import OwnedBook, Series
@@ -78,6 +79,37 @@ def _library_series(base_url, token, lib, get, warn):
         warn(f"library '{lib['name']}' reported {total} series but returned {len(seen)};"
              " it may have changed during the run")
     return seen.values()
+
+
+class Library(NamedTuple):
+    """One ABS library for the startup totals; `items` is None when ABS gave no count."""
+
+    name: str
+    media_type: str
+    items: int
+    checked: bool
+
+
+def library_inventory(base_url, token, libraries=(), get=request_json):
+    """Every ABS library (books and podcasts) with its item count.
+
+    `checked` is False for podcast libraries and book libraries left out by
+    LIBRARIES. Counts come from the items endpoint's `total`; limit=1 because
+    limit=0 means "no limit" to ABS.
+    """
+    wanted = {name.casefold() for name in libraries}
+    found = expect(expect(get(f"{base_url}/api/libraries", token), dict, "ABS libraries")
+                   .get("libraries"), list, "ABS library list")
+    out = []
+    for lib in found:
+        if not (isinstance(lib, dict) and lib.get("id") and lib.get("name")):
+            continue
+        reply = get(f"{base_url}/api/libraries/{lib['id']}/items?limit=1&page=0&minified=1", token)
+        total = reply.get("total") if isinstance(reply, dict) else None
+        media = lib.get("mediaType") or "?"
+        checked = media == "book" and (not wanted or lib["name"].casefold() in wanted)
+        out.append(Library(lib["name"], media, total if isinstance(total, int) else None, checked))
+    return out
 
 
 def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):

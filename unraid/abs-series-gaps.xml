@@ -28,6 +28,12 @@
   <Config Name="RUN_ON_START" Target="RUN_ON_START" Default="false" Mode="" Description="true = run at every container start instead of waiting for the schedule" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="DEBUG" Target="DEBUG" Default="false" Mode="" Description="true = log every API request and raw reply (credentials redacted)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="IANA time zone for log times and release dates" Type="Variable" Display="always" Required="false" Mask="false">America/New_York</Config>
+  <Config Name="NTFY_URL" Target="NTFY_URL" Default="" Mode="" Description="Optional: ntfy topic URL, e.g. https://ntfy.sh/my-books" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="NTFY_TOKEN" Target="NTFY_TOKEN" Default="" Mode="" Description="Optional: ntfy access token for a protected topic" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="APPRISE_URL" Target="APPRISE_URL" Default="" Mode="" Description="Optional: Apprise API endpoint, e.g. http://apprise:8000/notify/abs" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="APPRISE_TARGETS" Target="APPRISE_TARGETS" Default="" Mode="" Description="Optional: Apprise URLs for the stateless /notify endpoint" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="WEBHOOK_URL" Target="WEBHOOK_URL" Default="" Mode="" Description="Optional: URL that takes a JSON POST" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="NOTIFY_ON" Target="NOTIFY_ON" Default="new" Mode="" Description="new = only NEW missing books, missing = any missing, always = every complete run" Type="Variable" Display="advanced" Required="false" Mask="false">new</Config>
   <Config Name="LIBRARIES" Target="LIBRARIES" Default="" Mode="" Description="Book library names, ; separated (empty = all)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="IGNORE_SERIES" Target="IGNORE_SERIES" Default="" Mode="" Description="Series names, ; separated (longer lists: ignore-series.txt in Config)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="IGNORE_BOOKS" Target="IGNORE_BOOKS" Default="" Mode="" Description="Hardcover book IDs from the report, ; separated" Type="Variable" Display="advanced" Required="false" Mask="false"/>

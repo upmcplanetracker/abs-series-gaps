@@ -66,6 +66,22 @@ LEGEND = ("Tags: [MISSING] released, not in your library ([MISSING] ... NEW = fi
 
 
 @dataclasses.dataclass
+class Outcome:
+    """What a run found, for notifications: book dicts and the summary numbers."""
+
+    books: list = dataclasses.field(default_factory=list)
+    summary: str = ""
+    counts: dict = dataclasses.field(default_factory=dict)
+
+    def add(self, series, book, kind, new=False):
+        self.books.append({
+            "kind": kind, "new": new, "series": series.name, "author": series.author,
+            "position": book.position, "title": book.title, "release_date": book.release_date or "",
+            "hardcover_id": book.id, "url": book_url(book.slug) or "",
+        })
+
+
+@dataclasses.dataclass
 class Found:
     """What Hardcover says about one series."""
 
@@ -248,7 +264,7 @@ class Report:
 
 
 def run(series_list, config, client, store, today, emit, checks=None, progress=None, beat=None,
-        clock=time.monotonic):
+        clock=time.monotonic, outcome=None):
     """Check every series and emit results. Returns the number of failed series.
 
     Raises ApiError when the run cannot be trusted: bad credentials, exhausted
@@ -257,7 +273,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
 
     `progress` gets a log-only line every PROGRESS_EVERY series that printed
     nothing; series blocks carry the same position in their header. `beat` runs
-    before each series (the health file).
+    before each series (the health file). `outcome` (an Outcome) collects the
+    missing and upcoming books and the summary for notifications.
     """
     report = Report(emit, checks)
     emit(LEGEND)
@@ -355,7 +372,12 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             for book in released:
                 new = store.mark_gap(book.id)
                 lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
+                if outcome is not None:
+                    outcome.add(series, book, "missing", new)
             lines += [_book_line("[SOON]", book) for book in upcoming]
+            if outcome is not None:
+                for book in upcoming:
+                    outcome.add(series, book, "soon")
             with_missing += bool(released)
             missing += len(released)
             soon += len(upcoming)
@@ -367,11 +389,17 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 progress(f"-- {tracker.at(checked)}")
 
     emit("")
-    emit(
+    summary = (
         f"Summary: {checked} series, {complete} complete, {missing} missing books in "
         f"{with_missing} series, {soon} coming soon, {review} need review, {failed} failed, "
         f"{client.requests} Hardcover requests"
     )
+    emit(summary)
+    if outcome is not None:
+        outcome.summary = summary
+        outcome.counts = {"series": checked, "complete": complete, "missing": missing,
+                          "series_with_missing": with_missing, "soon": soon, "review": review,
+                          "failed": failed}
     if checked and failed == checked:
         raise ApiError("every lookup failed")
     return failed

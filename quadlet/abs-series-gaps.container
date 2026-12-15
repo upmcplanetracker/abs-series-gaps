@@ -21,6 +21,12 @@ Environment=TZ=America/New_York
 #Environment="IGNORE_SERIES=Some Series;Another"
 #Environment="PINS=Some Series=123"
 # Longer lists: ~/abs-series-gaps/ignore-series.txt, ignore-books.txt, pins.txt (one per line)
+# Notifications (docs/CONFIGURATION.md#notifications); test with --notify-test
+#Environment=NTFY_URL=https://ntfy.sh/my-books
+#Secret=ntfy_token,type=env,target=NTFY_TOKEN
+#Environment=APPRISE_URL=http://apprise:8000/notify/abs
+#Secret=webhook_url,type=env,target=WEBHOOK_URL
+#Environment=NOTIFY_ON=new
 Secret=abs_api_key,type=env,target=ABS_API_KEY
 Secret=hardcover_token,type=env,target=HARDCOVER_TOKEN
 # Container runs as 1000:1000; map that to your user so the bind mount is writable.

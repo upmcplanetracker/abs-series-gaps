@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.5.0
+
+- Notifications: ntfy (`NTFY_URL`, optional `NTFY_TOKEN`), an Apprise API server (`APPRISE_URL`; `APPRISE_TARGETS` for its stateless endpoint, `APPRISE_TAG` for a saved config) and a generic JSON webhook (`WEBHOOK_URL`). Any of them, or all at once. `NOTIFY_ON=new` (default) sends a message when a run finds `NEW` missing books; `missing` whenever anything is missing; `always` after every complete run. Aborted runs and rejected keys are sent too unless `NOTIFY_ERRORS=false`. A failed delivery is a warning in the log and never fails the run. `--notify-test` sends a test message.
+- The `Run started` line shows the image architecture: `(abs-series-gaps 0.5.0, Arch: amd64)`.
+- The key check lists how big each library is: `Libraries: 1,646 items (Audiobookshelf 1,234, Calibre 412)`, then one line per Audiobookshelf library (podcast libraries and libraries left out by `LIBRARIES` are marked "not checked") and per Calibre library (all books with a file, and how many are in a series).
+
 ## 0.4.2
 
 - `have:` lines tag the source and format once when every title in the series is the same kind (`have (ABS audio): ...`) instead of after each title; mixed series still tag each title.

@@ -19,3 +19,4 @@
 - [ ] Turn on private vulnerability reporting: Settings → Code security (owner)
 - [ ] Run 0.3.3 image against the real library; check Gibson/Dune matches and links (owner)
 - [x] 0.4.0 Calibre source (metadata.db), merge, format tags, preflight, docs, tests
+- [x] 0.5.0 Arch in run line, library totals, ntfy/Apprise/webhook notifications, --notify-test, docs, tests
