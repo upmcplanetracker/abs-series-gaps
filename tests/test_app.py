@@ -1417,7 +1417,7 @@ class Receiver:
     def __init__(self, codes=()):
         import http.server
         import threading
-        self.posts, self.codes = [], list(codes)
+        self.posts, self.gets, self.codes = [], [], list(codes)
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1426,6 +1426,16 @@ class Receiver:
                 outer.posts.append((self.path, dict(self.headers), json.loads(body)))
                 code = outer.codes.pop(0) if outer.codes else 200
                 self.send_response(code)
+                if 300 <= code < 400:
+                    self.send_header("Location", f"{outer.url}/moved/secret-path")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def do_GET(self):
+                # Answers 200 like a web UI would, so a POST turned into a GET looks delivered.
+                outer.gets.append(self.path)
+                self.send_response(200)
                 self.send_header("Content-Length", "2")
                 self.end_headers()
                 self.wfile.write(b"ok")
@@ -1609,10 +1619,155 @@ class ArchTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"ABS_URL": "http://abs", "ABS_API_KEY": "k",
                                              "HARDCOVER_TOKEN": "h", "CONFIG_DIR": tmp}, clear=True), \
                 mock.patch("builtins.print"), \
-                mock.patch.object(cli.abs_source, "fetch_series", return_value=[]), \
+                mock.patch.object(cli.abs_source, "fetch_series", return_value=[owned()]), \
                 mock.patch.object(cli.preflight, "request_json", fake_abs), \
                 mock.patch.object(cli, "arch", return_value="arm64"), \
                 mock.patch.object(cli, "Hardcover", lambda token: client()):
             self.assertEqual(cli.run_once(), 0)
             first = (Path(tmp) / "report.txt").read_text().splitlines()[0]
         self.assertRegex(first, r"^Run started .* \(abs-series-gaps [\d.]+, Arch: arm64\)$")
+
+
+class BoundaryAudit2Tests(RunOnceBase):
+    """Fixes 22-32 in plan.md."""
+
+    def setUp(self):
+        super().setUp()
+        self.rx = Receiver()
+        self.addCleanup(self.rx.close)
+        os.environ.update({"WEBHOOK_URL": f"{self.rx.url}/hook", "NOTIFY_ON": "always",
+                           "PINS": "Saga of Tests ü=7", "no_proxy": "*", "NO_PROXY": "*"})
+
+    def outbox_rows(self):
+        db = sqlite3.connect(self.dir / "cache.db")
+        try:
+            return db.execute("SELECT targets, attempts FROM outbox").fetchall()
+        finally:
+            db.close()
+
+    # 22: notifications survive a failed delivery or a stop before delivery
+    def test_failed_delivery_is_sent_on_the_next_run(self):
+        self.rx.codes = [403]
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(self.outbox_rows(), [('["webhook"]', 1)])
+        self.assertEqual(self.go(), 0)
+        # Failed attempt, then the queued message, then this run's.
+        self.assertEqual([p[2]["event"] for p in self.rx.posts], ["missing"] * 3)
+        self.assertEqual(self.outbox_rows(), [])
+
+    def test_stop_before_delivery_keeps_the_message(self):
+        with mock.patch.object(cli, "_deliver_outbox"):  # killed right after the commit
+            self.assertEqual(self.go(), 0)
+        self.assertEqual(self.rx.posts, [])
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(len(self.rx.posts), 2)
+
+    def test_queued_message_is_dropped_after_three_runs_or_when_unconfigured(self):
+        conf = config.load(os.environ)
+        Store(self.dir / "cache.db", 7).finish(message={"event": "new", "title": "t", "body": "b"},
+                                               targets={"webhook", "ntfy"})
+        self.rx.codes = [403] * 3
+        for _ in range(3):
+            cli._deliver_outbox(conf)
+        self.assertEqual((len(self.rx.posts), self.outbox_rows()), (3, []))
+
+    # 23: a redirected POST is a failure, not a silent GET
+    def test_redirected_post_is_not_followed(self):
+        from abs_series_gaps import notify
+        conf = config.load(os.environ)
+        self.rx.codes = [301]
+        logged = []
+        self.assertEqual(notify.send(conf.notify, notify.test(), logged.append), 1)
+        self.assertEqual(self.rx.gets, [])
+        self.assertIn(f"redirected to {self.rx.url}, use that URL", logged[0])
+        self.assertNotIn("secret-path", logged[0])
+        self.rx.codes = [302]
+        with self.assertRaises(http.ApiError) as caught:
+            http.request_json(f"{self.rx.url}/graphql", "t", {"query": "{}"}, sleep=lambda s: None)
+        self.assertEqual((caught.exception.status, self.rx.gets), (302, []))
+
+    # 24, 25: --review runs outside the lock; its file errors don't fail the run
+    def test_review_runs_without_the_lock_and_its_errors_do_not_fail_the_run(self):
+        def review(checks, directory, client):
+            held = cli._lock(directory)
+            self.assertIsNotNone(held)  # the service could run now
+            held.close()
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        del os.environ["PINS"]  # unpinned: an unsure match, so there is a [CHECK] to review
+        with mock.patch.object(cli.review_module, "review", side_effect=review) as called, \
+                mock.patch.object(cli, "Hardcover", lambda token: client()):
+            self.assertEqual(cli.run_once(interactive=True), 0)
+        called.assert_called_once()
+        self.assertEqual([p[2]["event"] for p in self.rx.posts], ["complete"])  # no "run failed"
+
+    # 26: an empty library keeps the last report
+    def test_no_series_keeps_previous_report(self):
+        self.assertEqual(self.go(), 0)
+        before = (self.dir / "report.txt").read_text()
+        with mock.patch.object(cli.abs_source, "fetch_series", return_value=[]):
+            self.assertEqual(self.go(), 1)
+        self.assertEqual((self.dir / "report.txt").read_text(), before)
+        self.assertIn("no series found in Audiobookshelf", self.rx.posts[-1][2]["error"])
+
+    # 27: a locked cache.db is a failed run, not a configuration error
+    def test_locked_cache_is_retryable(self):
+        self.assertEqual(self.go(), 0)
+        other = sqlite3.connect(self.dir / "cache.db", isolation_level=None)
+        other.execute("BEGIN EXCLUSIVE")
+        try:
+            with mock.patch("abs_series_gaps.store.BUSY_TIMEOUT", 0.05):
+                self.assertEqual(self.go(), 1)
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
+    # 31: unexpected values in the startup check don't crash the loop
+    def test_check_keys_survives_unexpected_values(self):
+        for error in (ValueError("bad index"), sqlite3.DatabaseError("malformed"), PermissionError("ro")):
+            with self.subTest(type(error).__name__), \
+                    mock.patch.object(cli.preflight, "check", side_effect=error):
+                self.assertEqual(cli.check_keys(), 1)
+
+
+class BoundaryAudit2UnitTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    # 28, 29
+    def test_series_books_skips_bad_ids_and_odd_dates(self):
+        rows = [{"position": n, "book": {"id": i, "title": str(n), "release_date": d}} for n, i, d in [
+            (1, None, "2001-01-01"), (2, "2", "2002-01-01"), (3, True, "2003-01-01"),
+            (4, 4, 20040101), (5, 5, "2005"), (6, 6, "2006-06-06T10:00:00+00:00"), (7, 7, "06/07/2007")]]
+
+        def post(url, token, body):
+            return {"data": {"series": [{"name": "S", "book_series": rows}]}}
+        books = client(post).series_books(1)["books"]
+        self.assertEqual([(b.id, b.release_date) for b in books],
+                         [(4, ""), (5, ""), (6, "2006-06-06"), (7, "")])
+
+    # 30
+    def test_keys_must_fit_in_a_header(self):
+        key_file = self.dir / "token"
+        key_file.write_bytes("\ufeffBearer abcdefgh\r\n".encode())
+        self.assertEqual(settings(HARDCOVER_TOKEN="", HARDCOVER_TOKEN_FILE=str(key_file)).hardcover_token,
+                         "Bearer abcdefgh")
+        for env in ({"HARDCOVER_TOKEN": "abc\ndef"}, {"ABS_API_KEY": "kéy"}, {"NTFY_URL": "https://n/t",
+                                                                               "NTFY_TOKEN": "tk\u200b"}):
+            with self.subTest(env), self.assertRaises(ValueError) as caught:
+                settings(**env)
+            self.assertIn(next(k for k in env if k != "NTFY_URL"), str(caught.exception))
+
+    # 31
+    def test_non_numeric_calibre_index_is_no_sequence(self):
+        self.assertEqual([calibre_source._sequence(v) for v in (2.0, 2.5, "x", None, True)],
+                         ["2", "2.5", "", "", ""])
+
+    # 32
+    def test_runs_recorded_in_the_future_are_ignored(self):
+        path = self.dir / "cache.db"
+        Store(path, 7, clock=lambda: 1_000).finish()
+        Store(path, 7, clock=lambda: 9_000).finish()
+        self.assertEqual(Store.last_run(path, now=5_000), 1_000)
+        self.assertIsNone(Store.last_run(path, now=500))

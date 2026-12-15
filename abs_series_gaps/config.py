@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import notify as notify_module, redact
+from .http import header_safe
 from .text import normalize
 
 
@@ -31,10 +32,11 @@ class Config:
 
 
 def _secret(env, name):
-    """Read NAME, or the file named by NAME_FILE."""
+    """Read NAME, or the file named by NAME_FILE (a BOM from Windows editors is dropped)."""
     if env.get(f"{name}_FILE"):
-        return Path(env[f"{name}_FILE"]).read_text().strip()
+        return Path(env[f"{name}_FILE"]).read_text(encoding="utf-8-sig").strip()
     return env.get(name, "").strip()
+
 
 
 def _items(env, name):
@@ -140,6 +142,8 @@ def load(env=os.environ):
     # Registered before anything can print them: masked in every output from here on.
     redact.add_secret(values["ABS_API_KEY"])
     redact.add_secret(values["HARDCOVER_TOKEN"])
+    for name in ("ABS_API_KEY", "HARDCOVER_TOKEN"):
+        header_safe(values[name], name)
     calibre = _items(env, "CALIBRE_LIBRARY")
     # Audiobookshelf, Calibre or both; ABS settings are required as a pair.
     needed = ["HARDCOVER_TOKEN"]

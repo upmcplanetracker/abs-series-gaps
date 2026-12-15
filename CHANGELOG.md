@@ -2,6 +2,20 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.5.1
+
+Fixes from a second pass over everything the tool reads and writes (plan.md, boundary audit 2).
+
+- Notifications are queued in `cache.db` together with the run that produced them and removed once delivered. A container stopped right after a run, or a target that was down, no longer loses the message: it is sent at the start of the next run (up to 3 runs).
+- A notification or Hardcover request answered with a redirect is reported as a failure instead of being re-sent as an empty `GET` that looked delivered (common with an `http://` ntfy URL behind a proxy that redirects to `https://`).
+- `--review` asks its questions after releasing the run lock, so leaving a prompt open no longer makes the service skip its scheduled run. A list file it can't read or write stops the review with the reason instead of reporting the completed run as aborted.
+- A run that finds no series at all keeps the previous `report.txt` instead of replacing it with an empty one.
+- `cache.db` locked by another program is a failed run, retried next interval, instead of a configuration error that stopped the service.
+- Hardcover books without an integer ID are skipped (they could be recorded under a wrong ID), and release dates that aren't `YYYY-MM-DD` count as no date instead of failing that series on every run.
+- A key with a line break or non-ASCII character is a configuration error naming the setting, instead of a network error retried every interval; a byte-order mark in a `*_FILE` is ignored.
+- The restart check no longer crashes the service on an unexpected value from a source, and a non-numeric Calibre series index is ignored.
+- Runs recorded while the clock was ahead no longer make every restart run at once.
+
 ## 0.5.0
 
 - Notifications: ntfy (`NTFY_URL`, optional `NTFY_TOKEN`), an Apprise API server (`APPRISE_URL`; `APPRISE_TARGETS` for its stateless endpoint, `APPRISE_TAG` for a saved config) and a generic JSON webhook (`WEBHOOK_URL`). Any of them, or all at once. `NOTIFY_ON=new` (default) sends a message when a run finds `NEW` missing books; `missing` whenever anything is missing; `always` after every complete run. Aborted runs and rejected keys are sent too unless `NOTIFY_ERRORS=false`. A failed delivery is a warning in the log and never fails the run. `--notify-test` sends a test message.

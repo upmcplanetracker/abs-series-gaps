@@ -47,6 +47,32 @@ Effect: **loss** = silent data loss or wrong report, **crash** = traceback/loop 
 
 Not changed: SIGTERM mid-run already safe (lookups committed per series, gaps held until the end, old report kept).
 
+## Boundary audit 2 (0.5.1)
+
+Second pass over every boundary after Calibre (0.4) and notifications (0.5). Same effect labels.
+
+| # | Boundary | Input / event | Before | Effect | Fix |
+|---|---|---|---|---|---|
+| 22 | Notify | Kill/stop between `finish()` and delivery, or every target down | `NEW` already recorded; message never sent (nothing logged when killed) | loss | `outbox` table committed in the same transaction as the run; delivered after it and again at the start of later runs, dropped after 3 failed runs |
+| 23 | Notify / HTTP | POST answered 301/302/303 (proxy redirecting http to https) | urllib re-sends it as a body-less GET; target answers 200; log says `Notified` | loss | POST redirects are not followed; error names the host it points to |
+| 24 | Lock | `--review` waiting at a prompt | Run lock held; the service's scheduled run is skipped for a whole interval | dup / missed run | Lock released before the review starts |
+| 25 | File I/O | `--review` cannot read or append a list file (non-UTF-8, read-only) | Reported as `run aborted` (exit 1 + failure notification) after a complete run | wrong status | Review stops with the reason; the run's status stands |
+| 26 | ABS API | Zero series (key's user lost library access, library not scanned yet) | Complete run: empty `report.txt` replaces the last one, run recorded | loss | No series = run not trusted; old report kept |
+| 27 | SQLite | `cache.db` busy/locked by another program at open | Configuration error, exit 2: loop service stops | crash | Busy/locked is a failed run (exit 1), retried next interval |
+| 28 | Hardcover | Book `id` null or a string | `NULL` gets an arbitrary rowid in `gaps`; string IDs never match owned or ignored IDs | loss | Rows without an integer ID skipped |
+| 29 | Hardcover | `release_date` not a string, or not `YYYY-MM-DD` | `TypeError` for that series on every run (never cached); odd formats mis-sorted against today | dup / loss | Only an ISO date counts; anything else is "no date" |
+| 30 | Env / secret files | BOM, newline or other non-ASCII in a key or `*_FILE` | Header encode error treated as a network error: retried, then a failed run every interval | dup | `*_FILE` read as `utf-8-sig`; a key with such characters is a configuration error naming it |
+| 31 | Startup check | Unexpected value from a source during the loop's restart check or `--check` (e.g. non-numeric Calibre `series_index`) | Traceback, process exits, restart loop | crash | Caught like an unreachable service (exit 1, loop keeps its schedule); non-numeric index ignored |
+| 32 | Clock | A run recorded while the clock was ahead | Every restart runs at once until real time passes it | dup | Restart schedule ignores runs recorded in the future |
+
+Not changed:
+- A notification delivered but not acknowledged (timeout) can be sent twice: at-least-once is preferred to lost.
+- One of several ABS libraries silently returning nothing can't be told from an emptied library; only all-empty is caught (26).
+- "No series found" results are cached for `CACHE_DAYS` like any lookup; `--fresh` clears them.
+- A series lookup interrupted half way is redone whole; finished series are cached.
+- ABS still starting after a host reboot fails that run; it is retried next interval.
+- Corrupt `cache.db` with a `-journal` beside it: SQLite plays back or discards the journal on the first open, so nothing reaches the fresh file (checked).
+
 ## Readable report (Dec 2026, from the first real run)
 - `[GAP]` renamed `[MISSING]`; `[NEW]` became a `NEW` suffix on `[MISSING]`.
 - One block per series: name, author, ABS name if cleaned, owned books, Hardcover series link; book lines carry the Hardcover book link.

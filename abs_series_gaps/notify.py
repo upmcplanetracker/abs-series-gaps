@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from . import __version__
 from . import redact as redact_module
-from .http import TRANSIENT, USER_AGENT
+from .http import TRANSIENT, USER_AGENT, header_safe, redirect_hint
 
 NAME = "abs-series-gaps"
 # Books listed in one message; the rest are counted ("and 7 more in report.txt").
@@ -128,6 +128,8 @@ def load(env, secret):
     # Apprise takes several URLs separated by spaces or commas: mask each one too.
     for one in apprise_targets.replace(",", " ").split():
         redact_module.add_secret(one)
+    # Sent as a header; a bad character would fail every delivery as a network error.
+    header_safe(ntfy_token, "NTFY_TOKEN")
 
     targets = []
     if ntfy_url:
@@ -166,7 +168,7 @@ def _post(target, message, sleep):
                 detail = ""
             finally:
                 err.close()
-            error = f"HTTP {err.code} {detail}".rstrip()
+            error = f"HTTP {err.code} {detail}".rstrip() + redirect_hint(err)
             if err.code < 500 and err.code != 429:
                 break
         except TRANSIENT as err:
@@ -176,20 +178,40 @@ def _post(target, message, sleep):
     raise NotifyError(redact_module.redact(error))
 
 
-def send(settings, message, log=None, sleep=time.sleep):
-    """Deliver `message` to every target; returns the number that failed. Never raises."""
+def deliver(settings, message, names=None, log=None, sleep=None):
+    """Deliver `message` to the targets named in `names` (default: all); returns the names delivered.
+
+    Never raises: a notification must never stop the service.
+    """
     log = log or (lambda line: print(line, file=sys.stderr, flush=True))
-    sent, failed = [], 0
+    sleep = sleep or time.sleep
+    sent = []
     for target in settings.targets:
+        if names is not None and target.name not in names:
+            continue
         try:
             _post(target, message, sleep)
             sent.append(target.name)
         except Exception as err:  # noqa: BLE001 - a notification must never stop the service
-            failed += 1
             log(f"warning: {target.name} notification failed: {redact_module.redact(str(err))}")
     if sent:
         log(f"Notified: {', '.join(sent)} ({message.event})")
-    return failed
+    return set(sent)
+
+
+def send(settings, message, log=None, sleep=None):
+    """Deliver `message` to every target; returns the number that failed. Never raises."""
+    return len(settings.targets) - len(deliver(settings, message, None, log, sleep))
+
+
+def to_dict(message):
+    """Message -> plain dict for the outbox."""
+    return {"event": message.event, "title": message.title, "body": message.body, "data": message.data}
+
+
+def from_dict(value):
+    """Outbox dict -> Message; raises KeyError/TypeError on a damaged entry."""
+    return Message(value["event"], value["title"], value["body"], value.get("data") or {})
 
 
 def _book_line(book):
