@@ -716,12 +716,24 @@ class ReviewTests(unittest.TestCase):
 
 
 
+ABS_LIBRARIES = {"libraries": [
+    {"id": "a", "name": "Audiobooks", "mediaType": "book"},
+    {"id": "e", "name": "Ebooks", "mediaType": "book"},
+    {"id": "p", "name": "Podcasts", "mediaType": "podcast"}]}
+ABS_ITEMS = {"a": 1234, "e": 56, "p": 7}
+
+
 def fake_abs(url, token):
-    """ABS /status and /api/me for the key check."""
+    """ABS /status, /api/me and library item totals for the key check."""
     if url.endswith("/status"):
         return {"app": "audiobookshelf", "serverVersion": "2.33.1"}
     if token == "bad":
         raise http.ApiError("HTTP 401", 401)
+    if url.endswith("/api/libraries"):
+        return ABS_LIBRARIES
+    if "/items?" in url:
+        assert "limit=1&" in url  # limit=0 would return every item
+        return {"results": [], "total": ABS_ITEMS[url.split("/")[-2]]}
     return {"username": "eric"}
 
 
@@ -733,7 +745,29 @@ class PreflightTests(unittest.TestCase):
         from abs_series_gaps import preflight
         lines = preflight.check(self.conf(), client(), get=fake_abs)
         self.assertEqual(lines, ["Audiobookshelf 2.33.1 at http://abs: key OK (user eric)",
-                                 "Hardcover: key OK (user reader)"])
+                                 "Hardcover: key OK (user reader)",
+                                 "Libraries: 1,297 items in Audiobookshelf",
+                                 "   Audiobookshelf / Audiobooks: 1,234 items",
+                                 "   Audiobookshelf / Ebooks: 56 items",
+                                 "   Audiobookshelf / Podcasts: 7 items (podcast library, not checked)"])
+
+    def test_library_filter_marks_unchecked_and_counting_errors_only_warn(self):
+        from abs_series_gaps import preflight
+        lines = preflight.check(self.conf(LIBRARIES="Audiobooks"), client(), get=fake_abs)
+        self.assertIn("   Audiobookshelf / Ebooks: 56 items (not in LIBRARIES, not checked)", lines)
+
+        def no_items(url, token):
+            if "/items?" in url:
+                raise http.ApiError("HTTP 500", 500)
+            return fake_abs(url, token)
+        lines = preflight.check(self.conf(), client(), get=no_items)
+        self.assertEqual(lines[-1], "warning: could not count Audiobookshelf items: HTTP 500")
+
+        def no_total(url, token):
+            return {"results": []} if "/items?" in url else fake_abs(url, token)
+        lines = preflight.check(self.conf(), client(), get=no_total)
+        self.assertIn("Libraries: 0+ items in Audiobookshelf", lines)
+        self.assertIn("   Audiobookshelf / Audiobooks: ? items", lines)
 
     def test_old_abs_warns(self):
         from abs_series_gaps import preflight
@@ -909,7 +943,7 @@ class RedactionTests(unittest.TestCase):
 
 
 
-class RunOnceTests(unittest.TestCase):
+class RunOnceBase(unittest.TestCase):
     """run_once end to end with ABS and Hardcover stubbed at the module boundary."""
 
     def setUp(self):
@@ -930,6 +964,8 @@ class RunOnceTests(unittest.TestCase):
         with mock.patch.object(cli, "Hardcover", lambda token: client(post)):
             return cli.run_once()
 
+
+class RunOnceTests(RunOnceBase):
     def test_complete_run_writes_utf8_report(self):
         self.assertEqual(self.go(), 0)
         report = (self.dir / "report.txt").read_text(encoding="utf-8")
@@ -1256,8 +1292,10 @@ class CalibreTests(unittest.TestCase):
         def no_abs(url, token):
             raise AssertionError("ABS contacted")
         lines = preflight_module.check(conf, client(), get=no_abs)
-        self.assertEqual(lines, [f"Calibre library {self.tmp.name}: 4 books in 3 series",
-                                 "Hardcover: key OK (user reader)"])
+        # 5 books have a file (the standalone counts in the total, the wishlist entry doesn't).
+        self.assertEqual(lines, ["Hardcover: key OK (user reader)",
+                                 "Libraries: 5 items in Calibre",
+                                 f"   Calibre {self.tmp.name}: 5 books (4 in 3 series)"])
         # Calibre only and nothing there: nothing to read, configuration error.
         conf.calibre_libraries = [str(self.dir / "gone")]
         with self.assertRaises(preflight_module.KeyProblem):
@@ -1267,6 +1305,12 @@ class CalibreTests(unittest.TestCase):
         lines = preflight_module.check(conf, client(), get=no_abs)
         self.assertTrue(lines[0].startswith("warning: CALIBRE_LIBRARY: no metadata.db at"))
         self.assertEqual(len(calibre_source.fetch_series(conf.calibre_libraries)), 3)
+
+    def test_totals_with_both_sources(self):
+        conf = settings(CALIBRE_LIBRARY=self.tmp.name)
+        lines = preflight_module.check(conf, client(), get=fake_abs)
+        self.assertIn("Libraries: 1,302 items (Audiobookshelf 1,297, Calibre 5)", lines)
+        self.assertEqual(lines[-1], f"   Calibre {self.tmp.name}: 5 books (4 in 3 series)")
 
     def test_missing_calibre_with_abs_warns_and_keeps_going(self):
         conf = settings(CALIBRE_LIBRARY=str(self.dir / "gone"))
@@ -1365,3 +1409,210 @@ class CalibreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Receiver:
+    """Local HTTP server recording POSTs; `codes` are the statuses to answer, in order (then 200)."""
+
+    def __init__(self, codes=()):
+        import http.server
+        import threading
+        self.posts, self.codes = [], list(codes)
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                outer.posts.append((self.path, dict(self.headers), json.loads(body)))
+                code = outer.codes.pop(0) if outer.codes else 200
+                self.send_response(code)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+
+class NotifyTests(unittest.TestCase):
+    def setUp(self):
+        self.rx = Receiver()
+        self.addCleanup(self.rx.close)
+        # Local server: no proxy from the environment.
+        patcher = mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def load(self, **env):
+        from abs_series_gaps import notify
+        return notify.load(env, config._secret)
+
+    BOOK = {"kind": "missing", "new": True, "series": "Sprawl", "author": "William Gibson",
+            "position": 3.0, "title": "Mona Lisa Overdrive", "release_date": "1988-10-01",
+            "hardcover_id": 3, "url": "https://hardcover.app/books/mlo"}
+
+    def test_settings_validation(self):
+        self.assertEqual(self.load().targets, [])
+        self.assertEqual(self.load().on, "new")
+        for env, word in ((dict(NTFY_URL="ntfy.sh/topic"), "NTFY_URL"),
+                          (dict(NTFY_URL="https://ntfy.sh/"), "topic"),
+                          (dict(APPRISE_TARGETS="discord://a/b"), "APPRISE_URL"),
+                          (dict(NOTIFY_ON="sometimes"), "NOTIFY_ON"),
+                          (dict(NOTIFY_ERRORS="maybe"), "NOTIFY_ERRORS")):
+            with self.subTest(env), self.assertRaises(ValueError) as caught:
+                self.load(**env)
+            self.assertIn(word, str(caught.exception))
+        # Part of the normal config load: a bad value is a configuration error.
+        with self.assertRaises(ValueError):
+            settings(NOTIFY_ON="x")
+
+    def test_all_three_targets_receive_the_message(self):
+        from abs_series_gaps import notify
+        conf = self.load(NTFY_URL=f"{self.rx.url}/sub/books", NTFY_TOKEN="tk_secretsecret",
+                         APPRISE_URL=f"{self.rx.url}/notify/abs", APPRISE_TAG="books",
+                         WEBHOOK_URL=f"{self.rx.url}/hook/tokentokentoken")
+        logged = []
+        message = notify.for_run(conf, [self.BOOK], "Summary: 1 series", {"missing": 1})
+        self.assertEqual(notify.send(conf, message, logged.append, sleep=lambda s: None), 0)
+        ntfy, apprise, hook = self.rx.posts
+        self.assertEqual(ntfy[0], "/sub/")  # JSON publish goes to the server root, topic in body
+        self.assertEqual(ntfy[1]["Authorization"], "Bearer tk_secretsecret")
+        self.assertEqual(ntfy[2]["topic"], "books")
+        self.assertEqual(ntfy[2]["title"], "abs-series-gaps: 1 new missing book in 1 series")
+        self.assertIn("Sprawl · #3 Mona Lisa Overdrive (1988-10-01)\nhttps://hardcover.app/books/mlo",
+                      ntfy[2]["message"])
+        self.assertEqual((apprise[0], apprise[2]["tag"], apprise[2]["type"]), ("/notify/abs", "books", "info"))
+        self.assertNotIn("urls", apprise[2])
+        self.assertEqual(hook[2]["event"], "new")
+        self.assertEqual(hook[2]["books"][0]["hardcover_id"], 3)
+        self.assertEqual(logged, ["Notified: ntfy, Apprise, webhook (new)"])
+
+    def test_stateless_apprise_sends_urls_and_they_are_redacted(self):
+        from abs_series_gaps import notify, redact
+        conf = self.load(APPRISE_URL=f"{self.rx.url}/notify", APPRISE_TARGETS="tgram://bottoken123/chat9")
+        notify.send(conf, notify.test(), lambda line: None)
+        self.assertEqual(self.rx.posts[0][2]["urls"], "tgram://bottoken123/chat9")
+        self.assertNotIn("bottoken123", redact.redact("sent to tgram://bottoken123/chat9"))
+
+    def test_retries_server_errors_but_not_client_errors(self):
+        from abs_series_gaps import notify
+        conf = self.load(WEBHOOK_URL=f"{self.rx.url}/hook")
+        self.rx.codes = [500, 503]
+        sleeps = []
+        self.assertEqual(notify.send(conf, notify.test(), lambda line: None, sleep=sleeps.append), 0)
+        self.assertEqual((len(self.rx.posts), sleeps), (3, [2, 4]))
+        self.rx.codes, logged = [403], []
+        self.assertEqual(notify.send(conf, notify.test(), logged.append, sleep=sleeps.append), 1)
+        self.assertEqual(len(self.rx.posts), 4)
+        self.assertTrue(logged[0].startswith("warning: webhook notification failed: HTTP 403"))
+
+    def test_unreachable_target_only_warns(self):
+        from abs_series_gaps import notify
+        conf = self.load(NTFY_URL="http://127.0.0.1:9/topic")
+        logged = []
+        self.assertEqual(notify.send(conf, notify.test(), logged.append, sleep=lambda s: None), 1)
+        self.assertIn("ntfy notification failed", logged[0])
+
+    def test_notify_on(self):
+        from abs_series_gaps import notify
+        old = {**self.BOOK, "new": False}
+        soon = {**self.BOOK, "kind": "soon", "new": False}
+        new, missing, always = (self.load(NOTIFY_ON=v) for v in ("new", "missing", "always"))
+        self.assertIsNone(notify.for_run(new, [old, soon], "S", {}))
+        message = notify.for_run(missing, [old, {**old, "title": "Other"}], "S", {})
+        self.assertEqual(message.title, "abs-series-gaps: 2 missing books in 1 series")
+        self.assertIsNone(notify.for_run(missing, [soon], "S", {}))
+        self.assertEqual(notify.for_run(always, [soon], "S", {}).event, "complete")
+        many = [{**self.BOOK, "title": f"B{n}"} for n in range(13)]
+        self.assertIn("... and 3 more in report.txt", notify.for_run(new, many, "S", {}).body)
+        # NEW is marked in a "missing" listing, after the title and before the link.
+        both = notify.for_run(missing, [old], "S", {}).body
+        self.assertNotIn("NEW", both)
+
+
+class NotifyRunTests(RunOnceBase):
+    """run_once sends notifications only after complete runs, and on failures."""
+
+    def setUp(self):
+        super().setUp()
+        self.rx = Receiver()
+        self.addCleanup(self.rx.close)
+        os.environ.update({"WEBHOOK_URL": f"{self.rx.url}/hook", "NOTIFY_ON": "always",
+                           "PINS": "Saga of Tests ü=7", "no_proxy": "*", "NO_PROXY": "*"})
+
+    def test_complete_run_then_failure(self):
+        self.assertEqual(self.go(), 0)
+        first = self.rx.posts[-1][2]
+        # First run: nothing is NEW, so "always" sends the missing listing.
+        self.assertEqual(first["event"], "missing")
+        self.assertEqual(first["summary"]["missing"], 2)
+        self.assertEqual({b["kind"] for b in first["books"]}, {"missing", "soon"})
+        self.assertEqual(sum(b["new"] for b in first["books"]), 0)
+        os.environ["CACHE_DAYS"] = "0"
+
+        def down(url, token, body):
+            if "query Me" in body["query"]:
+                return fake_post(url, token, body)
+            raise http.ApiError("HTTP 502", 502)
+        self.assertEqual(self.go(down), 1)
+        self.assertEqual(self.rx.posts[-1][2]["event"], "error")
+        self.assertIn("run aborted", self.rx.posts[-1][2]["error"])
+
+    def test_new_gap_on_a_later_run(self):
+        os.environ.update({"NOTIFY_ON": "new", "IGNORE_BOOKS": "30"})
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(self.rx.posts, [])  # nothing new: quiet
+        del os.environ["IGNORE_BOOKS"]  # book 30 now shows up: first seen this run
+        self.assertEqual(self.go(), 0)
+        (_, _, sent), = self.rx.posts
+        self.assertEqual(sent["event"], "new")
+        self.assertEqual(sent["title"], "abs-series-gaps: 1 new missing book in 1 series")
+        self.assertIn("#3 Three (2003-01-01)\nhttps://hardcover.app/books/b30", sent["message"])
+
+    def test_errors_can_be_turned_off(self):
+        os.environ.update({"NOTIFY_ERRORS": "false", "ABS_API_KEY": "bad"})
+        self.assertEqual(self.go(), 2)
+        self.assertEqual(self.rx.posts, [])
+
+    def test_rejected_key_is_notified(self):
+        os.environ["ABS_API_KEY"] = "bad"
+        self.assertEqual(self.go(), 2)
+        self.assertIn("ABS_API_KEY", self.rx.posts[0][2]["error"])
+
+    def test_notify_test_option(self):
+        self.assertEqual(cli.main(os.environ, argv=["--notify-test"]), 0)
+        self.assertEqual(self.rx.posts[0][2]["event"], "test")
+        del os.environ["WEBHOOK_URL"]
+        self.assertEqual(cli.main(os.environ, argv=["--notify-test"]), 2)
+
+
+class ArchTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(cli.arch("x86_64"), "amd64")
+        self.assertEqual(cli.arch("aarch64"), "arm64")
+        self.assertEqual(cli.arch("riscv64"), "riscv64")
+        self.assertEqual(cli.arch(""), "unknown")
+
+    def test_run_started_line(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"ABS_URL": "http://abs", "ABS_API_KEY": "k",
+                                             "HARDCOVER_TOKEN": "h", "CONFIG_DIR": tmp}, clear=True), \
+                mock.patch("builtins.print"), \
+                mock.patch.object(cli.abs_source, "fetch_series", return_value=[]), \
+                mock.patch.object(cli.preflight, "request_json", fake_abs), \
+                mock.patch.object(cli, "arch", return_value="arm64"), \
+                mock.patch.object(cli, "Hardcover", lambda token: client()):
+            self.assertEqual(cli.run_once(), 0)
+            first = (Path(tmp) / "report.txt").read_text().splitlines()[0]
+        self.assertRegex(first, r"^Run started .* \(abs-series-gaps [\d.]+, Arch: arm64\)$")

@@ -3,7 +3,7 @@
 import re
 import sqlite3
 
-from . import calibre_source
+from . import abs_source, calibre_source
 from .http import ApiError, request_json
 
 # API keys were added in Audiobookshelf 2.26.0.
@@ -21,19 +21,20 @@ def _version(text):
 
 
 def check(config, client, get=None):
-    """Return log lines describing both connections; raise KeyProblem or ApiError.
+    """Return log lines: both connections, then library totals; raise KeyProblem or ApiError.
 
     KeyProblem: a key is wrong, expired or lacks access (fix the setting).
     ApiError:   a service could not be reached or answered oddly (retry later).
     """
+    get = get or request_json
     lines = []
     if config.uses_abs:
-        lines += _abs(config, get or request_json)
+        lines += _abs(config, get)
     libraries = config.calibre_libraries or []
-    missing = []
+    calibre, missing = [], []
     for path in libraries:
         try:
-            lines.append(_calibre(path))
+            calibre.append((path, _calibre(path)))
         except calibre_source.LibraryMissing as err:
             missing.append(err)
             lines.append(f"warning: {err}; skipping it (check the volume mount and CALIBRE_LIBRARY)")
@@ -51,17 +52,60 @@ def check(config, client, get=None):
     users = reply.get("me") or []
     name = users[0].get("username", "?") if users and isinstance(users[0], dict) else "?"
     lines.append(f"Hardcover: key OK (user {name})")
-    return lines
+    return lines + _totals(config, get, calibre)
 
 
 def _calibre(path):
-    """One line per Calibre library; raises LibraryMissing if it isn't there."""
+    """(books with a file, of those in a series, series); raises LibraryMissing if it isn't there."""
     try:
-        books, series = calibre_source.summary(path)
+        return calibre_source.summary(path)
     except sqlite3.Error as err:
         # Locked or being rewritten by Calibre: a failed run, retried later.
         raise ApiError(f"cannot read Calibre library {path}: {err}") from None
-    return f"Calibre library {path}: {books} books in {series} series"
+
+
+def _n(count):
+    return "?" if count is None else f"{count:,}"
+
+
+def _totals(config, get, calibre):
+    """Library size per source and per library:
+
+    Libraries: 1,646 items (Audiobookshelf 1,234, Calibre 412)
+       Audiobookshelf / Audiobooks: 987 items
+       Audiobookshelf / Podcasts: 12 items (podcast library, not checked)
+       Calibre /calibre: 412 books (380 in 96 series)
+
+    Counting is for information only: an ABS error here is a warning, not a failed run.
+    """
+    detail, per_source, warning = [], [], None
+    if config.uses_abs:
+        try:
+            found = abs_source.library_inventory(config.abs_url, config.abs_token, config.libraries, get)
+        except ApiError as err:
+            warning = f"warning: could not count Audiobookshelf items: {err}"
+            found = None
+        if found is not None:
+            for lib in found:
+                why = ("" if lib.checked else
+                       f" ({lib.media_type} library, not checked)" if lib.media_type != "book" else
+                       " (not in LIBRARIES, not checked)")
+                detail.append(f"   Audiobookshelf / {lib.name}: {_n(lib.items)} items{why}")
+            per_source.append(("Audiobookshelf", [lib.items for lib in found]))
+    for path, (books, in_series, series) in calibre:
+        detail.append(f"   Calibre {path}: {books:,} books ({in_series:,} in {series:,} series)")
+    if calibre:
+        per_source.append(("Calibre", [books for _, (books, _, _) in calibre]))
+
+    known = [n for _, counts in per_source for n in counts if n is not None]
+    unknown = any(n is None for _, counts in per_source for n in counts)
+    total = f"{sum(known):,}{'+' if unknown else ''}"
+    parts = [f"{name} {sum(n for n in counts if n is not None):,}" for name, counts in per_source]
+    lines = [warning] if warning else []
+    if per_source:
+        split = f" ({', '.join(parts)})" if len(per_source) > 1 else f" in {per_source[0][0]}"
+        lines.append(f"Libraries: {total} items{split}")
+    return lines + detail
 
 
 def _abs(config, get):

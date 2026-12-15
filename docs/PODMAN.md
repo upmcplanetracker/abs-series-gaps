@@ -24,7 +24,7 @@ loginctl enable-linger "$USER"   # run without being logged in
 - Calibre: uncomment the Calibre `Volume=` and `CALIBRE_LIBRARY` lines in the unit ([details](CONFIGURATION.md#calibre)). Calibre only: also delete `ABS_URL` and the `abs_api_key` secret line.
 - Report file: `~/abs-series-gaps/report.txt`.
 - After editing the unit: `daemon-reload`, then `restart`. The new settings apply at the next scheduled run (the log shows when), or at once with `Environment=RUN_ON_START=true`.
-- Test the URL and both keys: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --check`.
+- Test the URL and both keys: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --check`. Test notifications: `--notify-test` instead of `--check`.
 - Run now with the unit's own settings: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --once`. Go through `[CHECK]`s: `podman exec -it ... --review` ([how](CONFIGURATION.md#review)). Lists: `~/abs-series-gaps/pins.txt`, `ignore-series.txt`, `ignore-books.txt` ([format](CONFIGURATION.md#lists)). Start over: `--fresh` instead of `--once` (see [Starting over](CONFIGURATION.md#starting-over)). Both are skipped if the service is in the middle of a run. The container name is `systemd-<unit>` unless the unit sets `ContainerName=`.
 - One-shot: remove `RUN_INTERVAL_HOURS` and `[Install]`, and replace `[Service]` with `Type=oneshot` and `TimeoutStartSec=30min`.
 

@@ -5,7 +5,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import redact
+from . import notify as notify_module, redact
 from .text import normalize
 
 
@@ -23,6 +23,7 @@ class Config:
     include_upcoming: bool
     cache_days: int
     calibre_libraries: list = None
+    notify: notify_module.Settings = None
 
     @property
     def uses_abs(self):
@@ -167,4 +168,5 @@ def load(env=os.environ):
         include_upcoming=_flag(env, "INCLUDE_UPCOMING", True),
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),
         calibre_libraries=calibre,
+        notify=notify_module.load(env, _secret),
     )

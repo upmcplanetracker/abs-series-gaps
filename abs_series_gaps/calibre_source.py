@@ -120,10 +120,19 @@ def read(path):
     return result
 
 
+def count_books(path):
+    """Books with at least one file, in a series or not: the library's size."""
+    db = open_library(path)
+    try:
+        return db.execute("SELECT count(DISTINCT book) FROM data").fetchone()[0]
+    finally:
+        db.close()
+
+
 def summary(path):
-    """(books in a series with a file, series) for the startup check."""
+    """(books with a file, of those in a series, series) for the startup check."""
     found = read(path)
-    return sum(len(s.books) for s in found), len(found)
+    return count_books(path), sum(len(s.books) for s in found), len(found)
 
 
 def fetch_series(paths):
