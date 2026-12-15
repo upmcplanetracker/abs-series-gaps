@@ -53,8 +53,8 @@ def open_library(path):
 
 
 def _sequence(index):
-    """series_index 1.0 -> "1", 2.5 -> "2.5"."""
-    if index is None:
+    """series_index 1.0 -> "1", 2.5 -> "2.5"; "" if missing or not a number (SQLite stores any type)."""
+    if isinstance(index, bool) or not isinstance(index, (int, float)):
         return ""
     return f"{index:g}"
 

@@ -9,6 +9,15 @@ from pathlib import Path
 CACHE_VERSION = 5
 # Cached values that fail to decode are treated as missing and fetched again.
 DECODE_ERRORS = (ValueError, KeyError, TypeError)
+# Seconds to wait for another connection's lock before SQLITE_BUSY.
+BUSY_TIMEOUT = 30
+# Error names meaning another connection holds the database: transient, not a setup problem.
+BUSY = ("SQLITE_BUSY", "SQLITE_LOCKED")
+
+
+def is_busy(err):
+    """True if a sqlite3 error means "locked by someone else, try later"."""
+    return getattr(err, "sqlite_errorname", "") in BUSY
 
 
 class Store:
@@ -16,7 +25,7 @@ class Store:
 
     def __init__(self, path, max_age_days, clock=time.time):
         # Waits for a lock instead of failing at once; the run lock makes this rare.
-        self._db = sqlite3.connect(path, timeout=30)
+        self._db = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
         self._max_age, self._clock = max_age_days * 86400, clock
         try:
             self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at REAL, value TEXT)")
@@ -24,6 +33,9 @@ class Store:
             self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
             # The sources the last complete run read ("abs", "calibre:/calibre").
             self._db.execute("CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY)")
+            # Notifications of complete runs not yet delivered to every target (see Outbox).
+            self._db.execute("CREATE TABLE IF NOT EXISTS outbox "
+                             "(id INTEGER PRIMARY KEY, message TEXT, targets TEXT, attempts INTEGER)")
             if self._db.execute("PRAGMA user_version").fetchone()[0] != CACHE_VERSION:
                 with self._db:
                     self._db.execute("DELETE FROM cache")
@@ -52,17 +64,20 @@ class Store:
             return cls(path, max_age_days)
 
     @staticmethod
-    def last_run(path):
+    def last_run(path, now=None):
         """When the last complete run finished (epoch seconds), or None.
 
+        Runs recorded in the future (the clock was ahead then) are ignored, or
+        every restart would run at once until real time caught up.
         Read-only and best effort: any problem just means "unknown".
         """
         if not Path(path).exists():
             return None
+        now = time.time() if now is None else now
         try:
             db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
             try:
-                return db.execute("SELECT MAX(at) FROM runs").fetchone()[0]
+                return db.execute("SELECT MAX(at) FROM runs WHERE at <= ?", (now,)).fetchone()[0]
             finally:
                 db.close()
         except sqlite3.Error:
@@ -119,12 +134,54 @@ class Store:
         """Close the database, discarding anything uncommitted."""
         self._db.close()
 
-    def finish(self, sources=()):
-        """Commit the run, with the sources it read, and close the database."""
+    def finish(self, sources=(), message=None, targets=()):
+        """Commit the run, with the sources it read, and close the database.
+
+        `message` (a JSON-able dict) is queued for `targets` in the same
+        transaction: the gaps it reports are recorded as seen only together
+        with a notification that will survive a stop before delivery.
+        """
         with self._db:
             self._db.executemany("INSERT OR IGNORE INTO gaps VALUES (?)", self._new)
             self._db.execute("INSERT INTO runs VALUES (?)", (self._clock(),))
             if sources:
                 self._db.execute("DELETE FROM sources")
                 self._db.executemany("INSERT INTO sources VALUES (?)", [(s,) for s in sorted(sources)])
+            if message is not None and targets:
+                self._db.execute("INSERT INTO outbox (message, targets, attempts) VALUES (?, ?, 0)",
+                                 (json.dumps(message), json.dumps(sorted(targets))))
         self._db.close()
+
+
+class Outbox:
+    """Queued notifications in cache.db; use as a context manager, after Store has created the table."""
+
+    def __init__(self, path):
+        self._db = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._db.close()
+
+    def pending(self):
+        """[(row id, message dict or None if unreadable, target names, attempts so far)], oldest first."""
+        out = []
+        for row_id, message, targets, attempts in self._db.execute(
+                "SELECT id, message, targets, attempts FROM outbox ORDER BY id"):
+            try:
+                message, targets = json.loads(message), set(json.loads(targets))
+            except DECODE_ERRORS:
+                message, targets = None, set()
+            out.append((row_id, message, targets, attempts or 0))
+        return out
+
+    def update(self, row_id, remaining, attempts):
+        """Keep the row for the targets still `remaining`, or delete it when none are."""
+        with self._db:
+            if remaining:
+                self._db.execute("UPDATE outbox SET targets = ?, attempts = ? WHERE id = ?",
+                                 (json.dumps(sorted(remaining)), attempts, row_id))
+            else:
+                self._db.execute("DELETE FROM outbox WHERE id = ?", (row_id,))

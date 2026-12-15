@@ -29,7 +29,7 @@ from . import http as http_module
 from .http import ApiError
 from .models import merge
 from .run import Outcome, run
-from .store import Store
+from .store import Outbox, Store, is_busy
 
 
 def stamp(hours=0, at=None):
@@ -116,6 +116,7 @@ def run_once(fresh=False, interactive=False):
     if lock is None:
         print(f"{stamp()} another run is using {config.directory}; skipped", file=sys.stderr)
         return 1
+    checks = [] if interactive else None
     try:
         if fresh:
             try:
@@ -123,9 +124,13 @@ def run_once(fresh=False, interactive=False):
             except OSError as err:
                 print(f"{stamp()} configuration error: cannot delete cache.db: {err}", file=sys.stderr)
                 return 2
-        return _locked_run(config, interactive)
+        status, complete = _locked_run(config, checks)
     finally:
         lock.close()
+    if interactive and complete:
+        # Outside the lock: a prompt left open must not make the service skip its scheduled run.
+        _review(checks, config.directory, Hardcover(config.hardcover_token))
+    return status
 
 
 def active_sources(config):
@@ -147,32 +152,91 @@ def _notify_failure(config, text):
         notify.send(settings, notify.failure(f"{stamp()} {text}"))
 
 
-def _notify_run(config, outcome):
+# Runs a queued notification is tried in before it is dropped with a warning.
+OUTBOX_ATTEMPTS = 3
+
+
+def _warn(message):
+    print(f"warning: {message}", file=sys.stderr, flush=True)
+
+
+def _run_message(config, outcome):
+    """(message dict, target names) to queue with the run, or (None, ()) when there is nothing to send."""
     settings = config.notify
-    if settings and settings.targets:
-        message = notify.for_run(settings, outcome.books, outcome.summary, outcome.counts)
-        if message:
-            notify.send(settings, message)
+    if not (settings and settings.targets):
+        return None, ()
+    message = notify.for_run(settings, outcome.books, outcome.summary, outcome.counts)
+    if message is None:
+        return None, ()
+    return notify.to_dict(message), {target.name for target in settings.targets}
 
 
-def _locked_run(config, interactive=False):
+def _deliver_outbox(config):
+    """Send queued notifications: this run's, and any that a stopped or failed run left.
+
+    A target that fails keeps the message for the next run, for up to
+    OUTBOX_ATTEMPTS runs. Never raises: delivery problems are warnings.
+    """
+    settings = config.notify
+    configured = {target.name for target in settings.targets} if settings else set()
+    try:
+        with Outbox(config.directory / "cache.db") as outbox:
+            for row_id, data, names, attempts in outbox.pending():
+                try:
+                    message = notify.from_dict(data) if data is not None else None
+                except (KeyError, TypeError, AttributeError):
+                    message = None
+                if message is None:
+                    _warn("dropped an unreadable queued notification")
+                    outbox.update(row_id, set(), attempts)
+                    continue
+                if names - configured:
+                    _warn(f"dropped queued '{message.event}' notification for {', '.join(sorted(names - configured))}: "
+                          "no longer configured")
+                names &= configured
+                remaining = names - notify.deliver(settings, message, names) if names else set()
+                attempts += 1
+                if remaining and attempts >= OUTBOX_ATTEMPTS:
+                    _warn(f"gave up on the '{message.event}' notification for {', '.join(sorted(remaining))} "
+                          f"after {attempts} runs")
+                    remaining = set()
+                elif remaining:
+                    _warn(f"'{message.event}' notification for {', '.join(sorted(remaining))} "
+                          "kept; retried at the next run")
+                outbox.update(row_id, remaining, attempts)
+    except sqlite3.Error as err:
+        _warn(f"could not read queued notifications: {err}; retried at the next run")
+
+
+def _locked_run(config, checks=None):
+    """The run itself, under the lock: (exit status, True if the run completed).
+
+    `checks` (a list) collects [CHECK] blocks for --review.
+    """
     try:
         store = Store.open(config.directory / "cache.db", config.cache_days,
                            lambda message: print(message, file=sys.stderr))
     except (sqlite3.Error, OSError) as err:
+        if isinstance(err, sqlite3.Error) and is_busy(err):
+            # Another program (sqlite3 shell, backup) holds it: transient, the service keeps going.
+            print(f"{stamp()} run skipped: cache.db is locked by another program ({err})", file=sys.stderr)
+            _notify_failure(config, f"run skipped: cache.db is locked by another program ({err})")
+            return 1, False
         print(f"{stamp()} configuration error: cannot open cache.db: {err}", file=sys.stderr)
         _notify_failure(config, f"configuration error: cannot open cache.db: {err}")
-        return 2
+        return 2, False
     if (config.directory / "config.toml").exists():
         print("warning: config.toml is no longer read; use environment variables", file=sys.stderr)
 
-    lines, checks, outcome = [], [], Outcome()
+    lines, outcome = [], Outcome()
 
     def emit(line):
         print(line, flush=True)
         lines.append(line)
 
     try:
+        # Left by a run stopped or failed before delivery; sent before anything new.
+        _deliver_outbox(config)
         emit(f"Run started {stamp()} (abs-series-gaps {__version__}, Arch: {arch()})")
         client = Hardcover(config.hardcover_token)
         try:
@@ -181,7 +245,7 @@ def _locked_run(config, interactive=False):
         except preflight.KeyProblem as err:
             print(f"{stamp()} configuration error: {err}", file=sys.stderr)
             _notify_failure(config, f"configuration error: {err}")
-            return 2
+            return 2, False
         sources = active_sources(config)
         before = Store.last_sources(config.directory / "cache.db")
         added = sources - before if before is not None else set()
@@ -198,6 +262,11 @@ def _locked_run(config, interactive=False):
         series = merge(from_abs, calibre_source.fetch_series(config.calibre_libraries or []))
         if config.uses_abs and config.calibre_libraries:
             emit(f"Both sources merged: {len(series)} series to check")
+        if not series:
+            # Usually access, not an empty library: a "complete" run would replace a good report.
+            hint = " (can the ABS_API_KEY user see the book libraries?)" if config.uses_abs else ""
+            raise ApiError(f"no series found in {_describe(sources) or 'any source'}{hint}; "
+                           "the previous report is kept")
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,
@@ -211,23 +280,22 @@ def _locked_run(config, interactive=False):
         # first, then commit: if the commit fails, NEW shows again next run
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
-        store.finish(sources)
-        # After finish(): only a complete run reports books, and NEW is now recorded.
-        _notify_run(config, outcome)
-        if interactive:
-            _review(checks, config.directory, client)
+        # The notification is queued in the same commit that records NEW, so a stop
+        # before delivery cannot lose it; only a complete run reports books.
+        store.finish(sources, *_run_message(config, outcome))
     except (ApiError, ValueError, OSError, sqlite3.Error) as err:
         print(f"{stamp()} run aborted: {err}", file=sys.stderr)
         _notify_failure(config, f"run aborted: {err}")
-        return 1
+        return 1, False
     except Exception as err:  # noqa: BLE001 - keep loop mode alive; the traceback is logged
         print(f"{stamp()} run aborted by an unexpected error:", file=sys.stderr)
         traceback.print_exc()
         _notify_failure(config, f"run aborted by an unexpected error: {type(err).__name__}: {err}")
-        return 1
+        return 1, False
     finally:
         store.close()
-    return 1 if failed else 0
+    _deliver_outbox(config)
+    return (1 if failed else 0), True
 
 
 def _review(checks, directory, client):
@@ -241,6 +309,10 @@ def _review(checks, directory, client):
     except (EOFError, KeyboardInterrupt):
         # Ctrl+D / Ctrl+C: what was saved so far stays saved.
         print("\nReview stopped.", flush=True)
+        return
+    except (OSError, ValueError) as err:
+        # A list file that can't be read or written: the run itself already completed.
+        print(f"\nReview stopped: {err}. Earlier decisions are saved.", file=sys.stderr, flush=True)
         return
     if pinned is not None:
         print(f"\nSaved {pinned} pins and {ignored} ignored series; they apply from the next run "
@@ -266,7 +338,9 @@ def check_keys(notify_rejected=False):
         if notify_rejected:
             _notify_failure(config, f"configuration error: {err}")
         return 2
-    except ApiError as err:
+    except (ApiError, ValueError, OSError, sqlite3.Error) as err:
+        # Unreachable, or a source answered with something unexpected: not a key problem,
+        # so loop mode keeps its schedule instead of exiting.
         print(f"check failed: {err}", file=sys.stderr)
         return 1
     return 0
@@ -292,7 +366,7 @@ def _first_wait(env, hours, clock):
 
     Lets a container restart pick up the schedule instead of running again.
     """
-    last = Store.last_run(Path(env.get("CONFIG_DIR", "/config")) / "cache.db")
+    last = Store.last_run(Path(env.get("CONFIG_DIR", "/config")) / "cache.db", clock())
     if last is None:
         return 0, None
     left = last + hours * 3600 - clock()

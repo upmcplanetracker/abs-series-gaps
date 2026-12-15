@@ -1,5 +1,6 @@
 """Hardcover GraphQL client: rate limited, one top-level field per request."""
 
+import re
 import time
 
 from .http import ApiError, expect, request_json
@@ -45,6 +46,22 @@ query SeriesBooks($id: Int!) {
     ) { position book { id title release_date slug } }
   }
 }"""
+
+
+def _integer(value):
+    """True for an int that is not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _date(value):
+    """ "YYYY-MM-DD" from a release date, or "" (no date: not reported).
+
+    Only the date part: a time suffix would sort after "today". Anything else
+    would compare wrongly against today as text.
+    """
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value[:10]):
+        return ""
+    return value[:10]
 
 
 class Hardcover:
@@ -116,15 +133,17 @@ class Hardcover:
         books = []
         for row in rows[0].get("book_series") or []:
             book = row.get("book") if isinstance(row, dict) else None
-            # Deleted books come back as null; unnumbered ones have no position.
-            if not isinstance(book, dict) or not isinstance(row.get("position"), (int, float)):
+            # Deleted books come back as null; unnumbered ones have no position. Without an
+            # integer ID a book can't be matched, ignored or remembered as seen (a NULL
+            # would get an arbitrary row ID in the gaps table).
+            if (not isinstance(book, dict) or not _integer(book.get("id"))
+                    or not isinstance(row.get("position"), (int, float))):
                 continue
             books.append(CatalogBook(
                 id=book["id"],
                 title=book.get("title") or "",
                 position=float(row["position"]),
-                # Only the date part: a time suffix would sort after "today".
-                release_date=(book.get("release_date") or "")[:10],
+                release_date=_date(book.get("release_date")),
                 slug=book.get("slug") or "",
             ))
         series = rows[0]

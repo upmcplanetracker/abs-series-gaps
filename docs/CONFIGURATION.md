@@ -82,7 +82,9 @@ Up to 10 books are listed with their Hardcover links; the rest are counted ("and
 | Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
 
 - Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. In loop mode a failing run is retried, and notified, once per interval.
-- A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report, and the message is not sent again later.
+- A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report. The message stays queued in `cache.db` and is sent again at the start of the next run, for up to 3 runs.
+- A run's message is queued in the same step that records its `NEW` books, so stopping the container before it goes out doesn't lose it: it is sent at the next run. At worst a message arrives twice. `--fresh` drops queued messages.
+- A target URL that redirects (an `http://` URL whose proxy sends it to `https://`) is a failure, not followed: the warning names where it points, use that URL. Following it would turn the message into an empty `GET` that looks delivered.
 - `NTFY_TOKEN`, `APPRISE_TARGETS` and `WEBHOOK_URL` (Discord-style webhook URLs hold a token) are treated like API keys: masked in all output. The log names the target, not its URL (`Notified: ntfy, webhook (new)`).
 - Test the setup: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --notify-test` (or `docker compose run --rm abs-series-gaps --notify-test`). Exit 0 all delivered, 1 any failed, 2 none configured.
 - The container must reach the target: same network as your ntfy/Apprise container, or a URL it can resolve.
@@ -203,7 +205,10 @@ The loop touches `.alive` in the config folder when it starts, before each serie
 - `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and the next run retries.
 - Each finished lookup is cached at once, so a retry continues where the last run stopped.
 - After a restart (reboot, image update, `.env` change) loop mode does not run at once: it waits for the rest of the interval since the last complete run and logs when that is. To see a change now, do a one-shot run, or set `RUN_ON_START=true` to run at every start. That is safe to leave on: a restart then costs one extra run, mostly served from the cache.
-- Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally.
+- Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally. `--review` asks its questions after its run has released the lock, so an open prompt never makes the service skip a run.
+- A run that finds no series at all (often the API key's user can't see the book libraries) is not complete: the old report stays and nothing is recorded.
+- `cache.db` locked by another program (an open `sqlite3` shell, a backup tool) is a failed run, retried next interval; it doesn't stop the service.
+- A key with a line break or non-ASCII character (a second line in a `*_FILE`, a stray character from copying) is a configuration error naming the setting. A byte-order mark at the start of a `*_FILE` is ignored.
 - A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started; the next run is treated as a first run, so it shows no `NEW`.
 - An upgrade that changes the cache format clears cached lookups once; seen gaps are kept.
 
