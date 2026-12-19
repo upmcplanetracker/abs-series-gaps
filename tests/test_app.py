@@ -1625,7 +1625,7 @@ class ArchTests(unittest.TestCase):
                 mock.patch.object(cli, "Hardcover", lambda token: client()):
             self.assertEqual(cli.run_once(), 0)
             first = (Path(tmp) / "report.txt").read_text().splitlines()[0]
-        self.assertRegex(first, r"^Run started .* \(abs-series-gaps [\d.]+, Arch: arm64\)$")
+        self.assertRegex(first, r"^Run started .* \(abs-series-gaps [\w.+-]+, Arch: arm64\)$")
 
 
 class BoundaryAudit2Tests(RunOnceBase):

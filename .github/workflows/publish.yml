@@ -8,25 +8,7 @@ concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  # The tag, __version__ and CHANGELOG.md must agree before anything is built.
-  version:
-    # Only a newly created tag builds; moving an existing tag does not.
-    if: github.event.created
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Tag matches __version__ and has a changelog section
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          code=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' abs_series_gaps/__init__.py)
-          test "$tag" = "$code" || { echo "::error::tag v$tag but __version__ is $code"; exit 1; }
-          grep -qx "## $tag" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $tag' section"; exit 1; }
-
   test:
-    needs: version
     uses: ./.github/workflows/test.yml
 
   # Builds and starts the image natively on both architectures before anything is pushed.
@@ -48,6 +30,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The tag is the version. Tags are immutable, so nothing has to be edited
+      # and committed before tagging; the image is stamped from the tag instead.
+      - name: Stamp version from tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sed -i "s/^__version__ = .*/__version__ = \"${TAG#v}\"/" abs_series_gaps/__init__.py
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
@@ -101,6 +89,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The tag is the version. Tags are immutable, so nothing has to be edited
+      # and committed before tagging; the image is stamped from the tag instead.
+      - name: Stamp version from tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sed -i "s/^__version__ = .*/__version__ = \"${TAG#v}\"/" abs_series_gaps/__init__.py
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -165,4 +159,6 @@ jobs:
             exit 0
           fi
           awk -v head="## $version" '$0 == head {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          # No CHANGELOG section for this tag: fall back to generated notes.
+          if grep -q '[^[:space:]]' notes.md; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" "${notes[@]}"
