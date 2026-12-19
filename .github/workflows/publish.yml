@@ -57,6 +57,16 @@ jobs:
           tags: abs-series-gaps
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      # Fails the job on fixable HIGH/CRITICAL findings, before anything is pushed.
+      # Set exit-code to '0' to report without failing.
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: abs-series-gaps
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
       - name: Starts and reports missing configuration
         run: |
           status=0
