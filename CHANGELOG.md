@@ -2,6 +2,10 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.5.2
+
+The image build scans for HIGH and CRITICAL vulnerabilities with Trivy before publishing. A false positive from the setuptools version listed in pip's vendor file (CVE-2025-47273) is ignored in `.trivyignore`; the image installs no setuptools. No code changes.
+
 ## 0.5.1
 
 Fixes from a second pass over everything the tool reads and writes (plan.md, boundary audit 2).
