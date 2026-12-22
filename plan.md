@@ -73,6 +73,46 @@ Not changed:
 - ABS still starting after a host reboot fails that run; it is retried next interval.
 - Corrupt `cache.db` with a `-journal` beside it: SQLite plays back or discards the journal on the first open, so nothing reaches the fresh file (checked).
 
+## Boundary audit 3 (0.6.0)
+
+Third pass. Each row was reproduced with a failing test on 0.5.4 first (`tests/test_audit3.py`).
+
+| # | Boundary | Input / event | Before | Effect | Fix |
+|---|---|---|---|---|---|
+| 33 | Container restart / notify | Expired key: exit 2, restart policy starts it again | One failure notification per restart (every minute or 5 minutes) | dup | `.failures` in CONFIG_DIR: same failure at most once in 23 h, cleared by a complete run, recorded only if delivered |
+| 34 | Container restart / outbox | Target down for a day, or a restart loop | Two attempts per run and one per restart: dropped after 2 runs, or within minutes | loss | One attempt per run; dropped only after 3 runs **and** 3 days (`outbox.at`, added in place) |
+| 35 | Calibre file | `metadata.db` locked, or a hot `-journal`/`-wal` on a read-only mount | Fallback to `immutable=1`, which ignores locks and journals: half-saved library read | loss | Busy is never bypassed; no fallback while a journal or WAL holds data |
+| 36 | Calibre mount | Library read by the last run is not mounted now | Warning; report replaced, every Calibre-only book `[MISSING] NEW` and notified; the run after it has `NEW` suppressed | loss | Failed run, old report kept. Never-seen libraries still only warn. A library lost between check and read fails too |
+| 37 | SQLite | Damage past the first page of `cache.db` | Opens fine, every run aborts at the same place forever | crash loop | `PRAGMA quick_check` at open; moved aside like other corruption |
+| 38 | Hardcover | Field missing or null, search backend error (`results` null or without `hits`) | Taken as "no results", cached as "no such series" for `CACHE_DAYS` | loss | `ApiError` (retried, not cached, 5 in a row abort). Error messages cut at 1,000 characters |
+| 39 | ABS / Hardcover | One item with a non-string title/ASIN/ID, non-finite or huge position, impossible date | `TypeError`/`OverflowError` aborts every run | crash loop | Values coerced or that entry skipped |
+| 40 | Startup check | Reply of an odd shape (`KeyError`, `TypeError`, `AttributeError`; 31 covered only some) | Traceback, restart loop | crash loop | Any exception is "check failed" (exit 1) |
+| 41 | HTTP | GET redirected to another server | `Authorization` header sent along | key leak | Only same host and port, or http to https on the host |
+| 42 | Env | URL with a bad port, space or `user:pass@` | Retried as a network error every interval; password in the log | dup / leak | Configuration error that doesn't echo the value |
+| 43 | Env / timezone | `TZ` with a leading or trailing space | Passes validation, libc uses UTC: wrong times, release dates off by a day | loss | Stripped value applied with `tzset()` |
+| 44 | List files | `Dune = 123  # see ?id=5`; a series named `#Murder` | Pin stored under a wrong name; ignore saved as a comment. No message either way | loss | First `= number` counts; `\#` escape, used by hints and `--review` |
+| 45 | Hardcover | A batch matching 100 or more editions (9 only batched) | Cut silently | loss | Full reply: batch halved and repeated |
+| 46 | SQLite | Every change to a series leaves its old lookup behind | `cache.db` grows without limit | growth | Expired rows deleted after a complete run |
+| 47 | File I/O | Power cut while `--review` saves a pin | `Dune = 509` from `Dune = 50902`: valid pin, wrong series | loss | `fsync` after each line |
+| 48 | Clock | Host suspended during the wait | Run late by the whole suspension | missed run | Remaining time also measured on the wall clock (at most an hour late) |
+| 49 | Calibre file | One title that isn't valid UTF-8 | Whole library unreadable, every run fails | crash loop | Decoded with replacement |
+| 50 | Env | `CONFIG_DIR` empty, or with `?`, `#`, `%` | Current folder used; schedule unreadable, so every restart runs | dup | Default used; path quoted in the SQLite URI |
+| 51 | HTTP | Error responses | Socket left open until garbage collection | leak | Closed after reading the message |
+
+Also checked: 46 × `kill -9` at random points of a run: no torn report, `cache.db` intact, reruns continue from the cache.
+
+Not changed:
+- A failed run (ABS not up yet after a reboot) waits a full interval. See suggestion 1.
+- ABS items whose files are missing on disk (`isMissing`) count as owned: when a disk isn't mounted ABS marks everything missing, so not counting them would flood the report.
+- A configuration error still ends the service, also when a list file is mid-edit; the restart policy brings it back.
+
+Suggestions, not implemented (owner's call):
+1. Retry a failed run after 15 min, 1 h, 4 h instead of the full interval. With `RUN_INTERVAL_HOURS=168`, one bad minute costs a week.
+2. Spread cache expiry (`CACHE_DAYS` ± 20 % per series), so lookups don't all expire in the same run.
+3. `report.json` next to `report.txt` for dashboards; the data already exists in `run.Outcome`.
+4. Per-format gaps ("audiobook missing, ebook owned").
+5. Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
+
 ## Readable report (Dec 2026, from the first real run)
 - `[GAP]` renamed `[MISSING]`; `[NEW]` became a `NEW` suffix on `[MISSING]`.
 - One block per series: name, author, ABS name if cleaned, owned books, Hardcover series link; book lines carry the Hardcover book link.

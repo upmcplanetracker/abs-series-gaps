@@ -1,10 +1,13 @@
 """Hardcover GraphQL client: rate limited, one top-level field per request."""
 
+import datetime
+import math
 import re
 import time
 
 from .http import ApiError, expect, request_json
 from .models import CatalogBook
+from .text import as_text
 
 URL = "https://api.hardcover.app/v1/graphql"
 SITE = "https://hardcover.app"
@@ -12,6 +15,8 @@ SITE = "https://hardcover.app"
 MIN_INTERVAL = 1.1
 # Identifiers per editions query; each usually matches one edition, far under the row limit.
 BATCH = 50
+# "limit" in the editions query: a reply this long may have been cut.
+ROW_LIMIT = 100
 # Hasura answers a bad, expired or under-scoped key with HTTP 200 and one of these codes.
 AUTH_CODES = {"invalid-jwt", "invalid-headers", "access-denied"}
 
@@ -61,7 +66,21 @@ def _date(value):
     """
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value[:10]):
         return ""
-    return value[:10]
+    try:
+        return datetime.date.fromisoformat(value[:10]).isoformat()
+    except ValueError:  # 0000-00-00, 2001-02-31
+        return ""
+
+
+def _position(value):
+    """Series position as a finite float, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 class Hardcover:
@@ -92,6 +111,14 @@ class Hardcover:
             raise ApiError(f"Hardcover query failed: {errors or reply}", status)
         return reply["data"]
 
+    def _rows(self, query, variables, field):
+        """The list in `field` of the reply.
+
+        A missing or null list is a broken reply, not "no results": taken as
+        empty, it would be cached as "no such series" for CACHE_DAYS.
+        """
+        return expect(self.query(query, variables).get(field), list, f"Hardcover '{field}'")
+
     def editions(self, asins, isbns):
         """Editions matching any of the given ASINs or ISBNs.
 
@@ -103,31 +130,40 @@ class Hardcover:
             pairs += [(column, i) for i in isbns if len(i) == length]
         found = []
         for start in range(0, len(pairs), BATCH):
-            columns = {}
-            for column, value in pairs[start:start + BATCH]:
-                columns.setdefault(column, []).append(value)
-            clauses = [{column: {"_in": values}} for column, values in columns.items()]
-            rows = self.query(EDITIONS, {"where": {"_or": clauses}}).get("editions") or []
-            found += [r for r in rows if isinstance(r, dict) and isinstance(r.get("book"), dict)]
+            found += self._editions(pairs[start:start + BATCH])
         return found
+
+    def _editions(self, pairs):
+        """One batch of (column, identifier); halved and asked again if the reply was full."""
+        columns = {}
+        for column, value in pairs:
+            columns.setdefault(column, []).append(value)
+        clauses = [{column: {"_in": values}} for column, values in columns.items()]
+        rows = self._rows(EDITIONS, {"where": {"_or": clauses}}, "editions")
+        if len(rows) >= ROW_LIMIT and len(pairs) > 1:
+            half = len(pairs) // 2
+            return self._editions(pairs[:half]) + self._editions(pairs[half:])
+        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("book"), dict)]
 
     def series_by_name(self, name):
         """Series whose name matches exactly."""
-        rows = self.query(SERIES_BY_NAME, {"name": name}).get("series") or []
+        rows = self._rows(SERIES_BY_NAME, {"name": name}, "series")
         return [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), int)]
 
     def search_series(self, text):
         """Fuzzy series search; returns hit documents that carry a numeric id."""
-        results = (self.query(SEARCH, {"query": text}).get("search") or {}).get("results")
-        hits = results.get("hits") if isinstance(results, dict) else None
-        docs = [h.get("document") for h in hits or [] if isinstance(h, dict)]
+        search = expect(self.query(SEARCH, {"query": text}).get("search"), dict, "Hardcover 'search'")
+        results = expect(search.get("results"), dict, "Hardcover search results")
+        # The search engine always sends "hits", empty when nothing matched; an error reply has none.
+        hits = expect(results.get("hits"), list, "Hardcover search hits")
+        docs = [h.get("document") for h in hits if isinstance(h, dict)]
         # Search ranks empty duplicates ("Bridge Trilogy", 0 books) as high as the real series.
         return [d for d in docs if isinstance(d, dict) and str(d.get("id", "")).isdecimal()
                 and d.get("books_count") != 0]
 
     def series_books(self, series_id):
         """{name, slug, author, books} for one series, or None if unknown."""
-        rows = self.query(SERIES_BOOKS, {"id": series_id}).get("series")
+        rows = self._rows(SERIES_BOOKS, {"id": series_id}, "series")
         if not rows:
             return None
         books = []
@@ -136,21 +172,21 @@ class Hardcover:
             # Deleted books come back as null; unnumbered ones have no position. Without an
             # integer ID a book can't be matched, ignored or remembered as seen (a NULL
             # would get an arbitrary row ID in the gaps table).
-            if (not isinstance(book, dict) or not _integer(book.get("id"))
-                    or not isinstance(row.get("position"), (int, float))):
+            position = _position(row.get("position")) if isinstance(book, dict) else None
+            if position is None or not _integer(book.get("id")):
                 continue
             books.append(CatalogBook(
                 id=book["id"],
-                title=book.get("title") or "",
-                position=float(row["position"]),
+                title=as_text(book.get("title")),
+                position=position,
                 release_date=_date(book.get("release_date")),
-                slug=book.get("slug") or "",
+                slug=as_text(book.get("slug")),
             ))
         series = rows[0]
         return {
-            "name": series.get("name") or "",
-            "slug": series.get("slug") or "",
-            "author": ((series.get("author") or {}).get("name") or ""),
+            "name": as_text(series.get("name")),
+            "slug": as_text(series.get("slug")),
+            "author": as_text((series.get("author") or {}).get("name")),
             "books": books,
         }
 

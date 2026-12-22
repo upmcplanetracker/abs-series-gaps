@@ -1,16 +1,23 @@
 """--review: go through [CHECK] results and save decisions to the list files."""
 
+import os
+
 from . import config as config_module
 from .http import ApiError
 
 
 def append_line(path, line):
-    """Add `line` to a list file, starting a new line if the file does not end with one."""
+    """Add `line` to a list file, on a line of its own, and make sure it reaches the disk.
+
+    Half a line after a power cut would be a valid pin to another series.
+    """
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     with path.open("a", encoding="utf-8") as handle:
         if text and not text.endswith("\n"):
             handle.write("\n")
-        handle.write(line + "\n")
+        handle.write(config_module.list_line(line) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _confirm_id(series_id, client, ask, say):

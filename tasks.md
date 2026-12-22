@@ -21,3 +21,6 @@
 - [x] 0.4.0 Calibre source (metadata.db), merge, format tags, preflight, docs, tests
 - [x] 0.5.0 Arch in run line, library totals, ntfy/Apprise/webhook notifications, --notify-test, docs, tests
 - [x] 0.5.1 Boundary audit 2 fixes 22-32 (see plan.md) with tests, docs
+- [x] 0.6.0 Boundary audit 3 fixes 33-51 (see plan.md) with tests, docs
+- [ ] Tag v0.6.0 after merge (owner)
+- [ ] Decide on the suggestions under "Boundary audit 3" in plan.md (owner)

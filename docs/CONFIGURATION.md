@@ -32,7 +32,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ABS_URL` | required without Calibre | Audiobookshelf base URL, starting with `http://` or `https://` |
+| `ABS_URL` | required without Calibre | Audiobookshelf base URL, starting with `http://` or `https://`; no `user:password@`. A redirect to another server is refused (it would get your key): use the address it names |
 | `ABS_API_KEY` or `ABS_API_KEY_FILE` | required with `ABS_URL` | ABS API key |
 | `CALIBRE_LIBRARY` | none | Calibre library folder(s) inside the container, `;` separated, e.g. `/calibre` ([Calibre](#calibre)) |
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
@@ -55,7 +55,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `WEBHOOK_URL` or `WEBHOOK_URL_FILE` | none | Any URL that takes a JSON `POST` |
 | `NOTIFY_ON` | `new` | `new`: only when a run finds `NEW` missing books; `missing`: whenever anything is missing; `always`: every complete run |
 | `NOTIFY_ERRORS` | `true` | Also notify when a run is aborted or a key is rejected |
-| `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt` and the run lock `.lock`; must be local disk (file locks) |
+| `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt`, the lists, the run lock `.lock` and `.failures` (failures already notified); must be local disk (file locks) |
 
 In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`. For more than a few entries, use the list files below.
 
@@ -81,8 +81,8 @@ Up to 10 books are listed with their Hardcover links; the rest are counted ("and
 | Apprise | `APPRISE_URL=http://apprise:8000/notify/abs` | Needs an [Apprise API](https://github.com/caronc/apprise-api) container; reaches everything Apprise supports (Discord, Telegram, Pushover, Gotify, email, ...). Use a saved config key, optionally `APPRISE_TAG`, or `APPRISE_URL=http://apprise:8000/notify` plus `APPRISE_TARGETS=discord://...`. |
 | Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
 
-- Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. In loop mode a failing run is retried, and notified, once per interval.
-- A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report. The message stays queued in `cache.db` and is sent again at the start of the next run, for up to 3 runs.
+- Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. The same failure is sent at most once a day until a run completes, so a container that restarts over and over on an expired key doesn't send a message each time.
+- A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report. The message stays queued in `cache.db` and is tried once at the start of each later run; it is dropped after at least 3 runs and 3 days.
 - A run's message is queued in the same step that records its `NEW` books, so stopping the container before it goes out doesn't lose it: it is sent at the next run. At worst a message arrives twice. `--fresh` drops queued messages.
 - A target URL that redirects (an `http://` URL whose proxy sends it to `https://`) is a failure, not followed: the warning names where it points, use that URL. Following it would turn the message into an empty `GET` that looks delivered.
 - `NTFY_TOKEN`, `APPRISE_TARGETS` and `WEBHOOK_URL` (Discord-style webhook URLs hold a token) are treated like API keys: masked in all output. The log names the target, not its URL (`Notified: ntfy, webhook (new)`).
@@ -105,11 +105,12 @@ CALIBRE_LIBRARY=/calibre
 - ISBNs and Amazon IDs from Calibre's identifiers are used for matching, which helps a lot; series number comes from the series index.
 - The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
 - A library with no `metadata.db` (wrong mount or path) is skipped with a warning while another source is left; with nothing left to read it is a configuration error (exit 2). The mount target and `CALIBRE_LIBRARY` must be the same path.
-- The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval.
+- A library that the last complete run did read, but that has no `metadata.db` now (usually not mounted yet), fails the run instead: the old report stays, rather than listing every book only Calibre has as `[MISSING] NEW`. If the library is gone for good, remove it from `CALIBRE_LIBRARY`.
+- The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval. So does one that finds a write Calibre never finished (`metadata.db-journal`); open the library in Calibre once to repair it.
 
 ## Lists
 
-Ignores and pins can also live in plain text files in the config folder (`/config`; with the Quadlet unit, `~/abs-series-gaps/`). One entry per line, no quoting; spaces, commas and quotes in names are fine; lines starting with `#` are comments. They are read at the start of every run, so edits need no restart, and are combined with the environment variables (for a pin in both, the file wins).
+Ignores and pins can also live in plain text files in the config folder (`/config`; with the Quadlet unit, `~/abs-series-gaps/`). One entry per line, no quoting; spaces, commas and quotes in names are fine; lines starting with `#` are comments (write a series named `#Murder` as `\#Murder`; `[CHECK]` hints and `--review` do that for you). They are read at the start of every run, so edits need no restart, and are combined with the environment variables (for a pin in both, the file wins).
 
 | File | Line format | Example |
 |---|---|---|
@@ -209,7 +210,7 @@ The loop touches `.alive` in the config folder when it starts, before each serie
 - A run that finds no series at all (often the API key's user can't see the book libraries) is not complete: the old report stays and nothing is recorded.
 - `cache.db` locked by another program (an open `sqlite3` shell, a backup tool) is a failed run, retried next interval; it doesn't stop the service.
 - A key with a line break or non-ASCII character (a second line in a `*_FILE`, a stray character from copying) is a configuration error naming the setting. A byte-order mark at the start of a `*_FILE` is ignored.
-- A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started; the next run is treated as a first run, so it shows no `NEW`.
+- A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started (queued notifications in it are lost); the next run is treated as a first run, so it shows no `NEW`.
 - An upgrade that changes the cache format clears cached lookups once; seen gaps are kept.
 
 ## Debugging

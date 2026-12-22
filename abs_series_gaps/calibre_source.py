@@ -6,6 +6,7 @@ import urllib.parse
 from pathlib import Path
 
 from .models import OwnedBook, Series
+from .store import is_busy
 from .text import clean_series_name, clean_title
 
 # File formats Calibre may hold that are audiobooks; everything else counts as an ebook.
@@ -28,7 +29,25 @@ def _connect(path, immutable=False):
     uri = f"file:{urllib.parse.quote(str(path))}?mode=ro{'&immutable=1' if immutable else ''}"
     db = sqlite3.connect(uri, uri=True, timeout=BUSY_MS / 1000)
     db.execute("PRAGMA query_only = 1")
+    # One damaged title must not make the whole library unreadable.
+    db.text_factory = lambda raw: raw.decode("utf-8", "replace")
     return db
+
+
+def _unfinished_write(db_path):
+    """Name of a journal or WAL file holding changes not yet in metadata.db, or None.
+
+    Its first bytes are zero when it was only reset after a finished write.
+    """
+    for suffix in ("-journal", "-wal"):
+        extra = db_path.with_name(db_path.name + suffix)
+        try:
+            with extra.open("rb") as handle:
+                if any(handle.read(8)):
+                    return extra.name
+        except FileNotFoundError:
+            continue
+    return None
 
 
 def open_library(path):
@@ -36,6 +55,8 @@ def open_library(path):
 
     A library mounted read-only can stop SQLite from checking for a journal
     left by Calibre; then the file is opened as immutable, which reads it as-is.
+    Immutable ignores locks and journals, so it is never used while Calibre is
+    writing or after a write that did not finish: that would be a half-saved library.
     """
     db_path = database(path)
     if not db_path.is_file():
@@ -47,6 +68,11 @@ def open_library(path):
         db.close()
         if "no such table" in str(err):
             raise LibraryMissing(f"CALIBRE_LIBRARY: {db_path} is not a Calibre library") from None
+        if is_busy(err):
+            raise
+        if leftover := _unfinished_write(db_path):
+            raise sqlite3.OperationalError(
+                f"unfinished write ({leftover}); open the library in Calibre once to repair it") from None
         db = _connect(db_path, immutable=True)
         db.execute("SELECT 1 FROM books LIMIT 1").fetchall()
     return db
@@ -136,15 +162,9 @@ def summary(path):
 
 
 def fetch_series(paths):
-    """All series of all configured libraries (merged by the caller).
+    """All series of these libraries (merged by the caller); raises LibraryMissing if one is gone.
 
-    A library that isn't there is skipped: the startup check has already warned,
-    or stopped the run when no source was left.
+    The caller passes only libraries that were there a moment ago. Skipping one
+    here would report every book in it as missing.
     """
-    out = []
-    for path in paths:
-        try:
-            out.extend(read(path))
-        except LibraryMissing:
-            continue
-    return out
+    return [series for path in paths for series in read(path)]

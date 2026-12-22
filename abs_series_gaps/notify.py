@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from . import __version__
 from . import redact as redact_module
-from .http import TRANSIENT, USER_AGENT, header_safe, redirect_hint
+from .http import TRANSIENT, USER_AGENT, check_url, header_safe, redirect_hint
 
 NAME = "abs-series-gaps"
 # Books listed in one message; the rest are counted ("and 7 more in report.txt").
@@ -59,16 +59,9 @@ class Settings:
     errors: bool = True
 
 
-def _http_url(value, name):
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError(f"{name}: must start with http:// or https://")
-    return value
-
-
 def _ntfy(url, token):
     """https://ntfy.sh/my-topic -> JSON publish to https://ntfy.sh/ (UTF-8 safe titles)."""
-    parts = urllib.parse.urlsplit(_http_url(url, "NTFY_URL"))
+    parts = urllib.parse.urlsplit(check_url(url, "NTFY_URL"))
     path, _, topic = parts.path.rstrip("/").rpartition("/")
     if not topic:
         raise ValueError("NTFY_URL: needs the topic, e.g. https://ntfy.sh/my-topic")
@@ -87,7 +80,7 @@ def _ntfy(url, token):
 
 def _apprise(url, targets, tag):
     """Apprise API: /notify/KEY (saved config, optional tag) or /notify with APPRISE_TARGETS."""
-    _http_url(url, "APPRISE_URL")
+    check_url(url, "APPRISE_URL")
 
     def payload(message):
         body = {"title": message.title, "body": message.body, "format": "text",
@@ -102,7 +95,7 @@ def _apprise(url, targets, tag):
 
 
 def _webhook(url):
-    _http_url(url, "WEBHOOK_URL")
+    check_url(url, "WEBHOOK_URL")
 
     def payload(message):
         return {"source": NAME, "version": __version__, "event": message.event,

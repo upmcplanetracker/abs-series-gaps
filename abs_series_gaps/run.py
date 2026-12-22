@@ -5,6 +5,7 @@ import datetime
 import json
 import time
 
+from .config import list_line
 from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, confirm, find_missing, resolve
@@ -17,7 +18,7 @@ FATAL_STATUS = (401, 403, 429)
 # stop instead of spending quota on every remaining series.
 MAX_FAILURES_IN_A_ROW = 5
 # Bad data for one series must not abort the run, or every retry stops there.
-DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
+DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
 # Owned titles listed per series; the rest are counted.
 SHOWN_TITLES = 4
 # A progress line every this many series when nothing else was printed.
@@ -208,11 +209,11 @@ def _book_line(tag, book, suffix=""):
 
 
 def _hide(series):
-    return f"add this line to ignore-series.txt: {series.name}"
+    return f"add this line to ignore-series.txt: {list_line(series.name)}"
 
 
 def _pin_hint(series, series_id):
-    return f"add this line to pins.txt: {series.name} = {series_id}"
+    return f"add this line to pins.txt: {list_line(series.name)} = {series_id}"
 
 
 @dataclasses.dataclass
