@@ -12,6 +12,7 @@ Options (for one-off runs next to the service, e.g. via `podman exec`):
 
 import datetime
 import fcntl
+import json
 import os
 import platform
 import signal
@@ -20,9 +21,8 @@ import sys
 import time
 import traceback
 import zoneinfo
-from pathlib import Path
 
-from . import __version__, abs_source, calibre_source, health, notify, preflight
+from . import __version__, abs_source, calibre_source, failures, health, notify, preflight
 from . import config as config_module, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
@@ -76,10 +76,35 @@ def _lock(directory):
 
 
 def _write_report(path, lines):
-    """Write the report next to `path`, then swap it in; durable across power loss."""
+    """Write the report lines to `path`, credentials masked."""
+    _replace_file(path, "".join(redact_module.redact(line) + "\n" for line in lines))
+
+
+def _masked(value):
+    """`value` with credentials masked in every string; masking the finished JSON could break its quoting."""
+    if isinstance(value, str):
+        return redact_module.redact(value)
+    if isinstance(value, dict):
+        return {key: _masked(item) for key, item in value.items()}
+    return [_masked(item) for item in value] if isinstance(value, list) else value
+
+
+def _write_json(path, outcome):
+    """report.json: the findings of the last complete run, for dashboards and scripts."""
+    report = {
+        # Raised only when a field changes meaning or goes away.
+        "schema": 1, "version": __version__,
+        "finished": datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds"),
+        "summary": outcome.counts, "books": outcome.books,
+    }
+    _replace_file(path, json.dumps(_masked(report), ensure_ascii=False, indent=2) + "\n")
+
+
+def _replace_file(path, text):
+    """Write `text` next to `path`, then swap it in; durable across power loss."""
     partial = path.with_name(path.name + ".partial")
     with partial.open("w", encoding="utf-8") as report:
-        report.writelines(redact_module.redact(line) + "\n" for line in lines)
+        report.write(text)
         report.flush()
         os.fsync(report.fileno())
     os.replace(partial, path)
@@ -146,14 +171,20 @@ def _describe(names):
 
 
 def _notify_failure(config, text):
-    """Tell the notification targets a run failed, when NOTIFY_ERRORS allows."""
+    """Tell the notification targets a run failed, when NOTIFY_ERRORS allows; once a day per failure."""
     settings = config.notify
-    if settings and settings.targets and settings.errors:
-        notify.send(settings, notify.failure(f"{stamp()} {text}"))
+    if not (settings and settings.targets and settings.errors):
+        return
+    if failures.already_sent(config.directory, text):
+        print("Failure notification not repeated: the same one was sent in the last day", file=sys.stderr, flush=True)
+    elif notify.deliver(settings, notify.failure(f"{stamp()} {text}")):
+        failures.record(config.directory, text)
 
 
-# Runs a queued notification is tried in before it is dropped with a warning.
+# A queued notification is dropped with a warning once it has been tried in this many
+# runs and is this old. Runs alone don't count: a restart loop makes many in minutes.
 OUTBOX_ATTEMPTS = 3
+OUTBOX_KEEP = 3 * 86400
 
 
 def _warn(message):
@@ -171,17 +202,20 @@ def _run_message(config, outcome):
     return notify.to_dict(message), {target.name for target in settings.targets}
 
 
-def _deliver_outbox(config):
+def _deliver_outbox(config, untried_only=False):
     """Send queued notifications: this run's, and any that a stopped or failed run left.
 
-    A target that fails keeps the message for the next run, for up to
-    OUTBOX_ATTEMPTS runs. Never raises: delivery problems are warnings.
+    A target that fails keeps the message for the next run (see OUTBOX_ATTEMPTS).
+    `untried_only`: just this run's message, so a run tries each message once.
+    Never raises: delivery problems are warnings.
     """
     settings = config.notify
     configured = {target.name for target in settings.targets} if settings else set()
     try:
         with Outbox(config.directory / "cache.db") as outbox:
-            for row_id, data, names, attempts in outbox.pending():
+            for row_id, data, names, attempts, queued in outbox.pending():
+                if untried_only and attempts:
+                    continue
                 try:
                     message = notify.from_dict(data) if data is not None else None
                 except (KeyError, TypeError, AttributeError):
@@ -196,7 +230,8 @@ def _deliver_outbox(config):
                 names &= configured
                 remaining = names - notify.deliver(settings, message, names) if names else set()
                 attempts += 1
-                if remaining and attempts >= OUTBOX_ATTEMPTS:
+                recent = 0 <= time.time() - queued < OUTBOX_KEEP
+                if remaining and attempts >= OUTBOX_ATTEMPTS and not recent:
                     _warn(f"gave up on the '{message.event}' notification for {', '.join(sorted(remaining))} "
                           f"after {attempts} runs")
                     remaining = set()
@@ -248,6 +283,11 @@ def _locked_run(config, checks=None):
             return 2, False
         sources = active_sources(config)
         before = Store.last_sources(config.directory / "cache.db")
+        configured = {f"calibre:{path}" for path in config.calibre_libraries or []}
+        if lost := (before or set()) & configured - sources:
+            # An unmounted folder, usually: every book only it has would be reported as missing and NEW.
+            raise ApiError(f"{_describe(lost)} was read by the last run but has no metadata.db now (not mounted?); "
+                           "the previous report is kept. If it is gone for good, remove it from CALIBRE_LIBRARY")
         added = sources - before if before is not None else set()
         if added:
             # A whole library appearing would mark every one of its gaps NEW.
@@ -259,7 +299,8 @@ def _locked_run(config, checks=None):
             # Known only now: the key check above doesn't read the library.
             books = sum(len(s.books) for s in from_abs)
             emit(f"Audiobookshelf: {books} book{'s' * (books != 1)} in {len(from_abs)} series")
-        series = merge(from_abs, calibre_source.fetch_series(config.calibre_libraries or []))
+        series = merge(from_abs, calibre_source.fetch_series(
+            [path for path in config.calibre_libraries or [] if f"calibre:{path}" in sources]))
         if config.uses_abs and config.calibre_libraries:
             emit(f"Both sources merged: {len(series)} series to check")
         if not series:
@@ -280,6 +321,7 @@ def _locked_run(config, checks=None):
         # first, then commit: if the commit fails, NEW shows again next run
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
+        _write_json(config.directory / "report.json", outcome)
         # The notification is queued in the same commit that records NEW, so a stop
         # before delivery cannot lose it; only a complete run reports books.
         store.finish(sources, *_run_message(config, outcome))
@@ -294,7 +336,8 @@ def _locked_run(config, checks=None):
         return 1, False
     finally:
         store.close()
-    _deliver_outbox(config)
+    failures.clear(config.directory)
+    _deliver_outbox(config, untried_only=True)
     return (1 if failed else 0), True
 
 
@@ -338,10 +381,11 @@ def check_keys(notify_rejected=False):
         if notify_rejected:
             _notify_failure(config, f"configuration error: {err}")
         return 2
-    except (ApiError, ValueError, OSError, sqlite3.Error) as err:
+    except Exception as err:  # noqa: BLE001
         # Unreachable, or a source answered with something unexpected: not a key problem,
         # so loop mode keeps its schedule instead of exiting.
-        print(f"check failed: {err}", file=sys.stderr)
+        kind = "" if isinstance(err, ApiError) else f"{type(err).__name__}: "
+        print(f"check failed: {kind}{err}", file=sys.stderr)
         return 1
     return 0
 
@@ -366,7 +410,7 @@ def _first_wait(env, hours, clock):
 
     Lets a container restart pick up the schedule instead of running again.
     """
-    last = Store.last_run(Path(env.get("CONFIG_DIR", "/config")) / "cache.db", clock())
+    last = Store.last_run(config_module.directory(env) / "cache.db", clock())
     if last is None:
         return 0, None
     left = last + hours * 3600 - clock()
@@ -375,13 +419,26 @@ def _first_wait(env, hours, clock):
 
 
 HEARTBEAT = 3600
+# Waits before trying an incomplete run again; after these, back to the normal interval.
+RETRY = (15 * 60, 3600, 4 * 3600)
+
+
+def _completed_since(directory, started, clock):
+    """True if a run, this process's or a one-off next to it, was completed after `started`.
+
+    Exit status 1 alone doesn't say: a complete run with some failed lookups has
+    it too, and repeating that one would drop its NEW markers from the report.
+    """
+    last = Store.last_run(directory / "cache.db", clock())
+    return last is not None and last >= started
 
 
 def _wait(seconds, sleep, clock, beat=lambda: None):
     """Sleep `seconds`, logging the time left every hour so the log shows the loop is alive.
 
     The odd part of an hour is slept first, so each line shows whole hours left.
-    `beat` runs before each sleep (the health file).
+    `beat` runs before each sleep (the health file). Time the host spends
+    suspended counts as waited, although sleep() does not notice it.
     """
     target = clock() + seconds
     first = seconds % HEARTBEAT or HEARTBEAT
@@ -391,7 +448,7 @@ def _wait(seconds, sleep, clock, beat=lambda: None):
         first = HEARTBEAT
         beat()
         sleep(chunk)
-        left -= chunk
+        left = min(left - chunk, target - clock())
         if left > 0:
             hours = round(left / 3600)
             print(f"Waiting: next run in {hours} hour{'s' * (hours != 1)}, at {stamp(at=target)}",
@@ -413,13 +470,14 @@ def _added_sources(env, directory):
 def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     """Run once, or loop when an interval is set.
 
-    In loop mode an incomplete run is retried at the next interval; a
+    In loop mode an incomplete run is retried after each RETRY wait (never
+    longer than the interval), then at the next interval; a
     configuration error still exits so that it gets noticed. After a restart
     the loop waits out the rest of the interval since the last complete run,
     unless RUN_ON_START is true.
     """
     options = set(argv)
-    directory = Path(env.get("CONFIG_DIR", "/config"))
+    directory = config_module.directory(env)
     if options == {"--health"}:
         status, message = health.check(directory)
         print(message, flush=True)
@@ -435,6 +493,10 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     if not valid_timezone(zone):
         print(f"configuration error: unknown TZ '{zone}'", file=sys.stderr)
         return 2
+    if zone != env.get("TZ", ""):
+        # The C library takes a stray space (an env file keeps it) for part of the name, and uses UTC.
+        os.environ["TZ"] = zone
+        time.tzset()
     try:
         hours = config_module.interval_hours(env)
         immediate = config_module.run_on_start(env)
@@ -465,11 +527,27 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
             _wait(wait, sleep, clock, lambda: health.touch(directory))
+    retries = 0
     while True:
         health.touch(directory)
+        started = clock()
         status = run_once()
         if not hours or status == 2:
             return status
+        if status and retries < len(RETRY) and not _completed_since(directory, started, clock):
+            wait = min(RETRY[retries], hours * 3600)
+            retries += 1
+            print(f"Run incomplete: retry {retries} of {len(RETRY)} at {stamp(wait / 3600)}", flush=True)
+            _wait(wait, sleep, clock, lambda: health.touch(directory))
+            if not _completed_since(directory, started, clock):
+                continue
+            # A one-off run completed meanwhile: the interval counts from there.
+            wait, last = _first_wait(env, hours, clock)
+            retries = 0
+            print(f"Another run finished {stamp(at=last)}; next run {stamp(wait / 3600)}", flush=True)
+            _wait(wait, sleep, clock, lambda: health.touch(directory))
+            continue
+        retries = 0
         print(f"Next run {stamp(hours)} (every {hours} hours)", flush=True)
         _wait(hours * 3600, sleep, clock, lambda: health.touch(directory))
 

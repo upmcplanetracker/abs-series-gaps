@@ -1,12 +1,13 @@
 """All settings come from environment variables."""
 
 import os
+import re
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import notify as notify_module, redact
-from .http import header_safe
+from .http import check_url, header_safe
 from .text import normalize
 
 
@@ -25,6 +26,7 @@ class Config:
     cache_days: int
     calibre_libraries: list = None
     notify: notify_module.Settings = None
+    want_formats: frozenset = frozenset()
 
     @property
     def uses_abs(self):
@@ -76,11 +78,25 @@ def debug(env=os.environ):
 
 
 def _url(value):
-    """ABS_URL must be absolute http(s); a bare host:port is a config error, not a network one."""
+    """ABS_URL must be a usable http(s) base URL; a bare host:port is a config error, not a network one."""
+    check_url(value, "ABS_URL")
     parts = urllib.parse.urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError(f"ABS_URL: '{value}' must start with http:// or https://")
+    if parts.query or parts.fragment:
+        raise ValueError("ABS_URL: must be the base address, without ? or #")
     return value
+
+
+def _formats(env):
+    """WANT_FORMATS: "audio", "ebook" or both, separated by ";" or ","."""
+    wanted = set(env.get("WANT_FORMATS", "").lower().replace(",", " ").replace(";", " ").split())
+    if unknown := wanted - {"audio", "ebook"}:
+        raise ValueError(f"WANT_FORMATS: use audio, ebook or both, not '{', '.join(sorted(unknown))}'")
+    return frozenset(wanted)
+
+
+def directory(env=os.environ):
+    """CONFIG_DIR as a Path; set but empty means the default, not the current folder."""
+    return Path(env.get("CONFIG_DIR", "").strip() or "/config")
 
 
 def _flag(env, name, default):
@@ -109,7 +125,15 @@ def _lines(directory, name):
         text = path.read_text(encoding="utf-8-sig")  # tolerates a BOM from Windows editors
     except (OSError, UnicodeDecodeError) as err:
         raise ValueError(f"{name}: cannot read ({err})") from None
-    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    lines = [line.strip() for line in text.splitlines()]
+    return [line.removeprefix("\\") if line.startswith("\\#") else line
+            for line in lines if line and not line.startswith("#")]
+
+
+def list_line(text):
+    r"""`text` as one list-file line: "#Murder" becomes "\#Murder", or it would be read as a comment."""
+    text = " ".join(text.split())
+    return f"\\{text}" if text.startswith("#") else text
 
 
 def _without_comment(line):
@@ -119,6 +143,10 @@ def _without_comment(line):
 
 def _pin(item, source):
     """"Series name=123" (spaces around = allowed) -> (normalized name, 123)."""
+    # The first "= number" that ends the entry or is followed by a note: both the
+    # name and the note may contain "=".
+    if match := re.fullmatch(r"(.*?\S)\s*=\s*([0-9]+)\s*(?:#.*)?", item.strip()):
+        return normalize(match[1]), _number(match[2], source)
     name, separator, series_id = item.rpartition("=")
     if not separator or not name.strip():
         raise ValueError(f"{source}: expected 'Series name=ID', got '{item}'")
@@ -153,24 +181,25 @@ def load(env=os.environ):
         hint = " (or set CALIBRE_LIBRARY to use Calibre only)" if not calibre else ""
         raise ValueError(f"missing environment: {', '.join(missing)}{hint}")
 
-    directory = Path(env.get("CONFIG_DIR", "/config"))
+    folder = directory(env)
     ignore_books = env.get("IGNORE_BOOKS", "").replace(",", ";")
     book_ids = [i for i in ignore_books.split(";") if i.strip()]
-    file_ids = [_without_comment(line) for line in _lines(directory, IGNORE_BOOKS_FILE)]
-    series_names = _items(env, "IGNORE_SERIES") + _lines(directory, IGNORE_SERIES_FILE)
+    file_ids = [_without_comment(line) for line in _lines(folder, IGNORE_BOOKS_FILE)]
+    series_names = _items(env, "IGNORE_SERIES") + _lines(folder, IGNORE_SERIES_FILE)
     return Config(
         abs_url=_url(values["ABS_URL"]) if values["ABS_URL"] else "",
         abs_token=values["ABS_API_KEY"],
         hardcover_token=values["HARDCOVER_TOKEN"],
-        directory=directory,
+        directory=folder,
         libraries=_items(env, "LIBRARIES"),
         ignore_series={normalize(n) for n in series_names},
         ignore_books={_number(i, "IGNORE_BOOKS") for i in book_ids}
         | {_number(i, IGNORE_BOOKS_FILE) for i in file_ids if i},
-        pins=_pins(env, directory),
+        pins=_pins(env, folder),
         include_fractional=_flag(env, "INCLUDE_FRACTIONAL", False),
         include_upcoming=_flag(env, "INCLUDE_UPCOMING", True),
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),
         calibre_libraries=calibre,
         notify=notify_module.load(env, _secret),
+        want_formats=_formats(env),
     )

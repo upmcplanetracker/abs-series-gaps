@@ -2,6 +2,33 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.0
+
+New:
+
+- An incomplete run is retried after 15 minutes, 1 hour and 4 hours, then at the next interval. Before, one failed connection cost a whole `RUN_INTERVAL_HOURS`.
+- `WANT_FORMATS` (`audio`, `ebook` or both) also lists books you own, but not in that format, as `[FORMAT]`. Off by default.
+- `report.json` next to `report.txt`: summary numbers and books of the last complete run.
+- Cached lookups expire after 70-100% of `CACHE_DAYS`, so they no longer all come due in the same run.
+
+Fixes from a third pass over everything the tool reads and writes (plan.md, boundary audit 3).
+
+Check before upgrading: `ABS_URL`, `NTFY_URL`, `APPRISE_URL` and `WEBHOOK_URL` with `user:password@`, an invalid port or a space are now configuration errors (they never worked). An `ABS_URL` that redirects to another server or port is refused; use the final address.
+
+- Security: a redirect from Audiobookshelf to another server was followed with the API key attached. Redirects are now followed only on the same server, or to its `https://` side. A password in a URL could show up in the log.
+- A container restarting over and over on an expired key sent a notification at every restart. The same failure is now sent at most once a day until a run completes.
+- A queued notification could be dropped after 2 runs, or within minutes in a restart loop. It is now tried once per run and kept for at least 3 runs and 3 days.
+- Calibre: a library locked by Calibre was read anyway, half-saved state included. It now waits, then fails the run, as documented. The same goes for a write Calibre never finished.
+- Calibre: a library that was read before and is suddenly not there (mount not ready) fails the run, instead of reporting every book only it has as `[MISSING] NEW`.
+- A Hardcover reply without the requested data, or a failed search, is an `[ERROR]` that is retried, instead of "no series by this name" cached for `CACHE_DAYS`.
+- Damage inside `cache.db` is found at the start and repaired, instead of aborting every run at the same place.
+- One malformed book, title, number or reply costs that entry, not every run; the restart check can't crash the service.
+- `TZ` with a stray space (kept by env files) silently meant UTC.
+- `pins.txt`: a note containing `=` made the pin apply to nothing. A series name starting with `#` can be listed as `\#Name`; `--review` and the `[CHECK]` hints write it that way.
+- Identifier lookups that fill Hardcover's row limit are split and repeated instead of being cut.
+- Expired lookups are removed from `cache.db`, which only ever grew.
+- Time the host spends suspended counts towards the interval.
+
 ## 0.5.3
 
 The image build scans for HIGH and CRITICAL vulnerabilities with Trivy before publishing. A false positive from the setuptools version listed in pip's vendor file (CVE-2025-47273) is ignored in `.trivyignore`; the image installs no setuptools. No code changes.

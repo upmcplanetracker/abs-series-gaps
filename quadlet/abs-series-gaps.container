@@ -20,6 +20,7 @@ Environment=TZ=America/New_York
 #Environment="LIBRARIES=Audiobooks;Ebooks"
 #Environment="IGNORE_SERIES=Some Series;Another"
 #Environment="PINS=Some Series=123"
+#Environment=WANT_FORMATS=audio
 # Longer lists: ~/abs-series-gaps/ignore-series.txt, ignore-books.txt, pins.txt (one per line)
 # Notifications (docs/CONFIGURATION.md#notifications); test with --notify-test
 #Environment=NTFY_URL=https://ntfy.sh/my-books

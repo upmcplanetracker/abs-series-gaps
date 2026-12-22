@@ -3,6 +3,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from email.message import Message
@@ -1068,7 +1069,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.go("", [1]), (1, []))
 
     def test_loop_survives_failed_run(self):
-        self.assertEqual(self.go("5", [1, 0, 2]), (2, [3600] * 10))
+        self.assertEqual(self.go("5", [1, 0, 2]), (2, [900] + [3600] * 5))
 
     def test_restart_waits_for_rest_of_interval(self):
         self.record_run(1_000_000)
@@ -1121,7 +1122,7 @@ class ScheduleTests(unittest.TestCase):
             seen.append(alive.exists())
             alive.unlink()
 
-        with mock.patch.object(cli, "run_once", side_effect=[1, 2]), mock.patch("builtins.print"):
+        with mock.patch.object(cli, "run_once", side_effect=[0, 2]), mock.patch("builtins.print"):
             self.assertEqual(cli.main(env, sleep), 2)
         self.assertEqual(seen, [True, True])
         self.assertTrue(alive.exists())
@@ -1304,7 +1305,7 @@ class CalibreTests(unittest.TestCase):
         conf.calibre_libraries = [str(self.dir / "gone"), self.tmp.name]
         lines = preflight_module.check(conf, client(), get=no_abs)
         self.assertTrue(lines[0].startswith("warning: CALIBRE_LIBRARY: no metadata.db at"))
-        self.assertEqual(len(calibre_source.fetch_series(conf.calibre_libraries)), 3)
+        self.assertEqual(len(calibre_source.fetch_series([self.tmp.name])), 3)
 
     def test_totals_with_both_sources(self):
         conf = settings(CALIBRE_LIBRARY=self.tmp.name)
@@ -1318,7 +1319,7 @@ class CalibreTests(unittest.TestCase):
         self.assertEqual(lines[0], "Audiobookshelf 2.33.1 at http://abs: key OK (user eric)")
         self.assertIn("skipping it", lines[1])
         self.assertEqual(lines[2], "Hardcover: key OK (user reader)")
-        self.assertEqual(calibre_source.fetch_series(conf.calibre_libraries), [])
+        self.assertEqual(cli.active_sources(conf), {"abs"})  # what the run then reads
 
     def test_abs_formats(self):
         self.assertEqual(abs_source.formats({"numAudioFiles": 1}), frozenset({"audio"}))
@@ -1664,7 +1665,8 @@ class BoundaryAudit2Tests(RunOnceBase):
 
     def test_queued_message_is_dropped_after_three_runs_or_when_unconfigured(self):
         conf = config.load(os.environ)
-        Store(self.dir / "cache.db", 7).finish(message={"event": "new", "title": "t", "body": "b"},
+        old = time.time() - 4 * 86400
+        Store(self.dir / "cache.db", 7, clock=lambda: old).finish(message={"event": "new", "title": "t", "body": "b"},
                                                targets={"webhook", "ntfy"})
         self.rx.codes = [403] * 3
         for _ in range(3):

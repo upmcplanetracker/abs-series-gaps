@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from .http import expect, request_json
 from .models import OwnedBook, Series
-from .text import clean_series_name, clean_title, series_key
+from .text import as_text, clean_series_name, clean_title, series_key
 
 PAGE_SIZE = 100
 
@@ -23,18 +23,19 @@ def sequence_from(series_name_field, series_name):
 
 def to_owned(item, series_name):
     """Convert a minified ABS library item into an OwnedBook."""
-    meta = (item.get("media") or {}).get("metadata") or {}
-    author = meta.get("authorName") or ""
+    media = item.get("media") if isinstance(item.get("media"), dict) else {}
+    meta = media.get("metadata") if isinstance(media.get("metadata"), dict) else {}
+    author = as_text(meta.get("authorName"))
     # Folder-style titles ("Bridge, Book 2 - Idoru") lose their prefix; its number
     # is used when ABS has no sequence.
-    title, number = clean_title(meta.get("title") or "", author.split(",")[0].strip())
+    title, number = clean_title(as_text(meta.get("title")), author.split(",")[0].strip())
     return OwnedBook(
         title=title,
-        sequence=sequence_from(meta.get("seriesName"), series_name) or number,
-        asin=(meta.get("asin") or "").strip().upper(),
-        isbn=re.sub(r"[^0-9Xx]", "", meta.get("isbn") or "").upper(),
+        sequence=sequence_from(as_text(meta.get("seriesName")), series_name) or number,
+        asin=as_text(meta.get("asin")).strip().upper(),
+        isbn=re.sub(r"[^0-9Xx]", "", as_text(meta.get("isbn"))).upper(),
         author=author,
-        formats=formats(item.get("media") or {}),
+        formats=formats(media),
         source="ABS",
     )
 
@@ -67,8 +68,9 @@ def _library_series(base_url, token, lib, get, warn):
             total = data["total"]
         before = len(seen)
         for raw in results:
-            if isinstance(raw, dict) and raw.get("name"):
-                seen.setdefault(raw.get("id") or raw["name"], raw)
+            if isinstance(raw, dict) and (name := as_text(raw.get("name"))):
+                books = raw.get("books") if isinstance(raw.get("books"), list) else []
+                seen.setdefault(as_text(raw.get("id")) or name, {"name": name, "books": books})
         page += 1
         # A short page is the last; a page with nothing new means paging is ignored.
         if len(results) < PAGE_SIZE or len(seen) == before:
@@ -90,6 +92,14 @@ class Library(NamedTuple):
     checked: bool
 
 
+def _libraries(base_url, token, get):
+    """[(library dict, name)] for every usable entry of the library list."""
+    found = expect(expect(get(f"{base_url}/api/libraries", token), dict, "ABS libraries")
+                   .get("libraries"), list, "ABS library list")
+    return [(lib, as_text(lib.get("name"))) for lib in found
+            if isinstance(lib, dict) and lib.get("id") and as_text(lib.get("name"))]
+
+
 def library_inventory(base_url, token, libraries=(), get=request_json):
     """Every ABS library (books and podcasts) with its item count.
 
@@ -98,17 +108,13 @@ def library_inventory(base_url, token, libraries=(), get=request_json):
     limit=0 means "no limit" to ABS.
     """
     wanted = {name.casefold() for name in libraries}
-    found = expect(expect(get(f"{base_url}/api/libraries", token), dict, "ABS libraries")
-                   .get("libraries"), list, "ABS library list")
     out = []
-    for lib in found:
-        if not (isinstance(lib, dict) and lib.get("id") and lib.get("name")):
-            continue
+    for lib, name in _libraries(base_url, token, get):
         reply = get(f"{base_url}/api/libraries/{lib['id']}/items?limit=1&page=0&minified=1", token)
         total = reply.get("total") if isinstance(reply, dict) else None
         media = lib.get("mediaType") or "?"
-        checked = media == "book" and (not wanted or lib["name"].casefold() in wanted)
-        out.append(Library(lib["name"], media, total if isinstance(total, int) else None, checked))
+        checked = media == "book" and (not wanted or name.casefold() in wanted)
+        out.append(Library(name, media, total if isinstance(total, int) else None, checked))
     return out
 
 
@@ -118,10 +124,8 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
     `libraries` optionally restricts the run to these library names.
     """
     wanted = {name.casefold() for name in libraries}
-    found = expect(expect(get(f"{base_url}/api/libraries", token), dict, "ABS libraries")
-                   .get("libraries"), list, "ABS library list")
-    books = [lib for lib in found if isinstance(lib, dict) and lib.get("mediaType") == "book"
-             and lib.get("id") and lib.get("name")]
+    books = [{"id": lib["id"], "name": name} for lib, name in _libraries(base_url, token, get)
+             if lib.get("mediaType") == "book"]
     if wanted:
         missing = wanted - {lib["name"].casefold() for lib in books}
         if missing:
@@ -131,7 +135,7 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
     merged, item_ids = {}, {}
     for lib in books:
         for raw in _library_series(base_url, token, lib, get, warn):
-            items = [i for i in raw.get("books") or [] if isinstance(i, dict)]
+            items = [i for i in raw["books"] if isinstance(i, dict)]
             # Sequences are parsed against the raw name; matching uses the cleaned one,
             # so "William Gibson-Sprawl[1-3]" and "Sprawl" become one series.
             owned = [to_owned(item, raw["name"]) for item in items]
@@ -144,7 +148,7 @@ def fetch_series(base_url, token, libraries=(), get=request_json, warn=_warn):
             seen_items = item_ids.setdefault(key, set())
             for item, book in zip(items, owned, strict=True):
                 # The same library item listed twice would only add noise.
-                item_id = item.get("id")
+                item_id = as_text(item.get("id"))
                 if item_id:
                     if item_id in seen_items:
                         continue

@@ -5,6 +5,7 @@ import sqlite3
 
 from . import abs_source, calibre_source
 from .http import ApiError, request_json
+from .text import as_text
 
 # API keys were added in Audiobookshelf 2.26.0.
 MIN_ABS = (2, 26, 0)
@@ -16,7 +17,7 @@ class KeyProblem(Exception):
 
 
 def _version(text):
-    parts = re.findall(r"\d+", text or "")[:3]
+    parts = re.findall(r"\d+", text)[:3]
     return tuple(int(p) for p in parts) if parts else None
 
 
@@ -49,7 +50,7 @@ def check(config, client, get=None):
             raise KeyProblem("Hardcover rejected HARDCOVER_TOKEN (expired, revoked or missing read:catalog); "
                              f"create a new key in Hardcover account settings > API. Detail: {err}") from None
         raise
-    users = reply.get("me") or []
+    users = reply.get("me") if isinstance(reply.get("me"), list) else []
     name = users[0].get("username", "?") if users and isinstance(users[0], dict) else "?"
     lines.append(f"Hardcover: key OK (user {name})")
     return lines + _totals(config, get, calibre)
@@ -115,7 +116,7 @@ def _abs(config, get):
         status = get(f"{config.abs_url}/status", "")
     except ApiError as err:
         raise ApiError(f"cannot reach Audiobookshelf at {config.abs_url} (check ABS_URL and port): {err}") from None
-    version = status.get("serverVersion", "") if isinstance(status, dict) else ""
+    version = as_text(status.get("serverVersion")) if isinstance(status, dict) else ""
     try:
         me = get(f"{config.abs_url}/api/me", config.abs_token)
     except ApiError as err:

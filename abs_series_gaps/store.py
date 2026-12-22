@@ -3,6 +3,8 @@
 import json
 import sqlite3
 import time
+import urllib.parse
+import zlib
 from pathlib import Path
 
 # Bump when the shape of cached lookups changes; older entries are then dropped.
@@ -11,13 +13,24 @@ CACHE_VERSION = 5
 DECODE_ERRORS = (ValueError, KeyError, TypeError)
 # Seconds to wait for another connection's lock before SQLITE_BUSY.
 BUSY_TIMEOUT = 30
-# Error names meaning another connection holds the database: transient, not a setup problem.
-BUSY = ("SQLITE_BUSY", "SQLITE_LOCKED")
+# Primary result codes meaning another connection holds the database: transient, not a setup problem.
+BUSY = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+# Lookups expire between this share of CACHE_DAYS and all of it, so those of one
+# run (a first run looks up everything) don't all come due in the same later run.
+EARLIEST_EXPIRY = 0.7
 
 
 def is_busy(err):
     """True if a sqlite3 error means "locked by someone else, try later"."""
-    return getattr(err, "sqlite_errorname", "") in BUSY
+    # The low byte is the primary code; SQLITE_BUSY_SNAPSHOT and the like add to it.
+    return (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF in BUSY
+
+
+def _read_only(path):
+    """Read-only connection; the path is quoted, as "?", "#" and "%" mean something in a URI."""
+    return sqlite3.connect(f"file:{urllib.parse.quote(str(path))}?mode=ro", uri=True, timeout=5)
 
 
 class Store:
@@ -28,6 +41,10 @@ class Store:
         self._db = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
         self._max_age, self._clock = max_age_days * 86400, clock
         try:
+            # Damage past the first page would otherwise show only mid-run, and abort every run there.
+            damage = self._db.execute("PRAGMA quick_check(1)").fetchone()[0]
+            if damage != "ok":
+                raise sqlite3.DatabaseError(damage)
             self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at REAL, value TEXT)")
             self._db.execute("CREATE TABLE IF NOT EXISTS gaps (book_id INTEGER PRIMARY KEY)")
             self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
@@ -35,7 +52,9 @@ class Store:
             self._db.execute("CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY)")
             # Notifications of complete runs not yet delivered to every target (see Outbox).
             self._db.execute("CREATE TABLE IF NOT EXISTS outbox "
-                             "(id INTEGER PRIMARY KEY, message TEXT, targets TEXT, attempts INTEGER)")
+                             "(id INTEGER PRIMARY KEY, message TEXT, targets TEXT, attempts INTEGER, at REAL)")
+            if "at" not in {row[1] for row in self._db.execute("PRAGMA table_info(outbox)")}:  # before 0.6.0
+                self._db.execute("ALTER TABLE outbox ADD COLUMN at REAL")
             if self._db.execute("PRAGMA user_version").fetchone()[0] != CACHE_VERSION:
                 with self._db:
                     self._db.execute("DELETE FROM cache")
@@ -50,7 +69,7 @@ class Store:
     def open(cls, path, max_age_days, warn=print):
         """Open `path`, moving a corrupt database aside so the run can go on.
 
-        Only the cache and the seen-gaps list are lost, and both rebuild.
+        The cache and the seen-gaps list rebuild; queued notifications in it are lost.
         """
         try:
             return cls(path, max_age_days)
@@ -75,7 +94,7 @@ class Store:
             return None
         now = time.time() if now is None else now
         try:
-            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            db = _read_only(path)
             try:
                 return db.execute("SELECT MAX(at) FROM runs WHERE at <= ?", (now,)).fetchone()[0]
             finally:
@@ -92,7 +111,7 @@ class Store:
         if not Path(path).exists():
             return None
         try:
-            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            db = _read_only(path)
             try:
                 if db.execute("SELECT 1 FROM runs").fetchone() is None:
                     return None
@@ -106,14 +125,16 @@ class Store:
         except sqlite3.Error:
             return None
 
-    def _fresh(self, at):
+    def _fresh(self, key, at):
         # A timestamp in the future means the clock went back: do not trust it.
-        return 0 <= self._clock() - at < self._max_age
+        # The spread depends on the time too, so series that once expired together drift apart.
+        spread = zlib.crc32(f"{key}|{at}".encode()) / 2 ** 32
+        return 0 <= self._clock() - at < self._max_age * (EARLIEST_EXPIRY + (1 - EARLIEST_EXPIRY) * spread)
 
     def cached(self, key, produce, decode=lambda value: value):
         """Return decode(fresh cached value for `key`), else produce, store and decode it."""
         row = self._db.execute("SELECT at, value FROM cache WHERE key = ?", (key,)).fetchone()
-        if row and self._fresh(row[0]):
+        if row and self._fresh(key, row[0]):
             try:
                 return decode(json.loads(row[1]))
             except DECODE_ERRORS:
@@ -139,17 +160,20 @@ class Store:
 
         `message` (a JSON-able dict) is queued for `targets` in the same
         transaction: the gaps it reports are recorded as seen only together
-        with a notification that will survive a stop before delivery.
+        with a notification that will survive a stop before delivery. Expired
+        lookups are removed: a series whose books changed leaves its old one behind.
         """
+        now = self._clock()
         with self._db:
             self._db.executemany("INSERT OR IGNORE INTO gaps VALUES (?)", self._new)
-            self._db.execute("INSERT INTO runs VALUES (?)", (self._clock(),))
+            self._db.execute("INSERT INTO runs VALUES (?)", (now,))
+            self._db.execute("DELETE FROM cache WHERE at <= ? OR at > ?", (now - self._max_age, now))
             if sources:
                 self._db.execute("DELETE FROM sources")
                 self._db.executemany("INSERT INTO sources VALUES (?)", [(s,) for s in sorted(sources)])
             if message is not None and targets:
-                self._db.execute("INSERT INTO outbox (message, targets, attempts) VALUES (?, ?, 0)",
-                                 (json.dumps(message), json.dumps(sorted(targets))))
+                self._db.execute("INSERT INTO outbox (message, targets, attempts, at) VALUES (?, ?, 0, ?)",
+                                 (json.dumps(message), json.dumps(sorted(targets)), now))
         self._db.close()
 
 
@@ -166,15 +190,15 @@ class Outbox:
         self._db.close()
 
     def pending(self):
-        """[(row id, message dict or None if unreadable, target names, attempts so far)], oldest first."""
+        """[(row id, message dict or None if unreadable, target names, attempts so far, queued at)], oldest first."""
         out = []
-        for row_id, message, targets, attempts in self._db.execute(
-                "SELECT id, message, targets, attempts FROM outbox ORDER BY id"):
+        for row_id, message, targets, attempts, at in self._db.execute(
+                "SELECT id, message, targets, attempts, at FROM outbox ORDER BY id"):
             try:
                 message, targets = json.loads(message), set(json.loads(targets))
             except DECODE_ERRORS:
                 message, targets = None, set()
-            out.append((row_id, message, targets, attempts or 0))
+            out.append((row_id, message, targets, attempts or 0, at or 0))
         return out
 
     def update(self, row_id, remaining, attempts):

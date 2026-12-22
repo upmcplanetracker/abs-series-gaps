@@ -21,16 +21,30 @@ USER_AGENT = f"abs-series-gaps/{__version__} (+{HOMEPAGE})"
 TRANSIENT = (OSError, http.client.HTTPException, ValueError)
 
 
+def same_site(old, new):
+    """True if a redirect from `old` to `new` reaches the same server: same host and port, or its https side."""
+    ports = {"http": 80, "https": 443}
+    before, after = urllib.parse.urlsplit(old), urllib.parse.urlsplit(new)
+    if before.hostname != after.hostname:
+        return False
+    if (before.scheme, after.scheme) == ("http", "https"):
+        return True
+    return before.scheme == after.scheme and (before.port or ports.get(before.scheme)) == (
+        after.port or ports.get(after.scheme))
+
+
 class PostRedirectRefused(urllib.request.HTTPRedirectHandler):
-    """Follow redirects for GET and HEAD only.
+    """Follow redirects for GET and HEAD only, and only on the same server (same_site).
 
     urllib answers a POST redirected with 301/302/303 by sending a GET without
     the body; the target then replies 200 and a notification or query is
-    "delivered" nowhere. Refusing makes the 3xx an ordinary HTTPError.
+    "delivered" nowhere. urllib also copies the Authorization header to whatever
+    host a redirect names, which would hand it the API key. Refusing makes the
+    3xx an ordinary HTTPError.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if req.get_method() not in ("GET", "HEAD"):
+        if req.get_method() not in ("GET", "HEAD") or not same_site(req.full_url, newurl):
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -51,6 +65,26 @@ def header_safe(value, name):
     return value
 
 
+def check_url(value, name):
+    """Return `value` if it is an http(s) URL that urllib can request, else raise ValueError naming `name`.
+
+    Anything else would fail every request as if the network were down. The
+    value is not echoed: it can hold a password.
+    """
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port  # raises ValueError if it is not a valid port number
+    except ValueError:
+        raise ValueError(f"{name}: invalid host or port") from None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"{name}: must start with http:// or https:// followed by a host")
+    if "@" in parts.netloc:
+        raise ValueError(f"{name}: user:password@ in the URL is not supported")
+    if any(c.isspace() or not c.isprintable() for c in value) or not (parts.path + parts.query).isascii():
+        raise ValueError(f"{name}: contains a space, line break or non-ASCII character")
+    return value
+
+
 def redirect_hint(err):
     """ "; redirected to https://host, use that URL" for a 3xx HTTPError, else "".
 
@@ -68,6 +102,8 @@ def redirect_hint(err):
 DEBUG = False
 # Replies are cut here; ABS series pages can be megabytes.
 DEBUG_LIMIT = 4000
+# Error messages are cut here: some quote a whole reply, and go into notifications.
+ERROR_LIMIT = 1000
 
 
 redact = redact_module.redact
@@ -85,16 +121,19 @@ class ApiError(Exception):
 
     def __init__(self, message, status=None):
         # Error bodies are echoed into the log; they must not carry credentials.
-        super().__init__(redact_module.redact(message))
+        message = redact_module.redact(message)
+        super().__init__(message if len(message) <= ERROR_LIMIT else message[:ERROR_LIMIT] + " ...")
         self.status = status
 
 
 def _error_body(err):
-    """Up to 300 bytes of an error response; the read itself may fail."""
+    """Up to 300 bytes of an error response, which is then closed; the read itself may fail."""
     try:
         return err.read(300).decode(errors="replace") if err.fp else ""
     except TRANSIENT:
         return ""
+    finally:
+        err.close()
 
 
 def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep):

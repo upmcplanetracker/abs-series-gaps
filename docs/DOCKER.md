@@ -20,7 +20,7 @@ docker compose logs -f
 | Start over | `docker compose run --rm abs-series-gaps --fresh` ([what it deletes](CONFIGURATION.md#starting-over)) |
 | Apply `.env` changes | `docker compose up -d` (takes effect at the next scheduled run, or at once with `RUN_ON_START=true`) |
 | Update | `docker compose pull && docker compose up -d` |
-| Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` |
+| Read report file | `docker compose cp abs-series-gaps:/config/report.txt .` (or `report.json`) |
 | Stop | `docker compose down` (`-v` also deletes the cache) |
 
 Calibre: uncomment the Calibre volume in `compose.yaml` and set `CALIBRE_LIBRARY=/calibre` ([details](CONFIGURATION.md#calibre)).

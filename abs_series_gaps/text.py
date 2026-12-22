@@ -4,6 +4,13 @@ import re
 import unicodedata
 
 
+def as_text(value):
+    """`value` if it is a string, a number as its digits, else "" (one odd API field must not stop a run)."""
+    if isinstance(value, str):
+        return value
+    return str(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else ""
+
+
 def normalize(value):
     """Lowercase, strip accents, punctuation and leading articles."""
     value = unicodedata.normalize("NFKD", value or "")

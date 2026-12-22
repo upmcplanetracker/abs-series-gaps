@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from .models import Series
 from .text import normalize, series_key, title_key, words_within
 
 
@@ -166,13 +167,18 @@ def collection_book(series, catalog):
     return None
 
 
+def _counts(book, include_fractional):
+    """False for prequels (#0) and novellas (#1.5) unless they are included."""
+    return include_fractional or (book.position >= 1 and book.position == int(book.position))
+
+
 def find_missing(series, catalog, owned_ids, today, include_fractional=False):
     """Split unowned catalog entries into (released, upcoming)."""
     positions = owned_positions(series)
     titles = owned_titles(series)
     released, upcoming = [], []
     for book in catalog:
-        if not include_fractional and (book.position < 1 or book.position != int(book.position)):
+        if not _counts(book, include_fractional):
             continue
         if book.id in owned_ids or book.position in positions or title_key(book.title) in titles:
             continue
@@ -182,3 +188,31 @@ def find_missing(series, catalog, owned_ids, today, include_fractional=False):
             upcoming.append(book)
         # No release date usually means a placeholder or announced title: skip.
     return released, upcoming
+
+
+def find_format_gaps(series, catalog, owned_ids, wanted, include_fractional=False):
+    """[(catalog book, formats owned, formats lacking)] for books owned, but not in every `wanted` format.
+
+    A copy is recognized by its number or title. If the catalog book is owned by
+    ID and some copy in the lacking format fits no number or title, that copy
+    may be the one, so nothing is reported.
+    """
+    owned, unplaced = {}, set()
+    for kind in sorted({f for b in series.books for f in b.formats} | wanted):
+        copies = [b for b in series.books if kind in b.formats]
+        found = set()
+        for copy in copies:
+            alone = Series(series.name, [copy])
+            positions, titles = owned_positions(alone), owned_titles(alone)
+            hits = {b.id for b in catalog if b.position in positions or title_key(b.title) in titles}
+            found |= hits
+            if not hits:
+                unplaced.add(kind)
+        owned[kind] = found
+    gaps = []
+    for book in catalog:
+        have = {kind for kind, ids in owned.items() if book.id in ids}
+        lacking = {kind for kind in wanted - have if not (book.id in owned_ids and kind in unplaced)}
+        if have and lacking and _counts(book, include_fractional):
+            gaps.append((book, have, lacking))
+    return gaps
