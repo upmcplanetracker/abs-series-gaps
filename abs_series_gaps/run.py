@@ -8,7 +8,7 @@ import time
 from .config import list_line
 from .hardcover import book_url, series_url
 from .http import ApiError
-from .match import Match, collection_book, confirm, find_missing, resolve
+from .match import Match, collection_book, confirm, find_format_gaps, find_missing, resolve
 from .models import CatalogBook
 from .text import normalize, title_key
 
@@ -62,7 +62,8 @@ class Progress:
         return text
 
 LEGEND = ("Tags: [MISSING] released, not in your library ([MISSING] ... NEW = first seen this run); "
-          "[SOON] announced; [CHECK] needs a decision from you; [ERROR] lookup failed. "
+          "[SOON] announced; [FORMAT] owned, but not in a format you want; "
+          "[CHECK] needs a decision from you; [ERROR] lookup failed. "
           "Lists: ignore-series.txt, ignore-books.txt, pins.txt in the config folder")
 
 
@@ -74,11 +75,11 @@ class Outcome:
     summary: str = ""
     counts: dict = dataclasses.field(default_factory=dict)
 
-    def add(self, series, book, kind, new=False):
+    def add(self, series, book, kind, new=False, **extra):
         self.books.append({
             "kind": kind, "new": new, "series": series.name, "author": series.author,
             "position": book.position, "title": book.title, "release_date": book.release_date or "",
-            "hardcover_id": book.id, "url": book_url(book.slug) or "",
+            "hardcover_id": book.id, "url": book_url(book.slug) or "", **extra,
         })
 
 
@@ -283,7 +284,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     report.show_formats = len({f for s in todo for b in s.books for f in b.formats}) > 1
     report.show_sources = len({b.source for s in todo for b in s.books if b.source}) > 1
     tracker = Progress(len(todo), clock)
-    checked = complete = with_missing = missing = soon = review = failed = in_a_row = 0
+    checked = complete = with_missing = missing = soon = formats = review = failed = in_a_row = 0
     for series in todo:
         if beat:
             beat()
@@ -365,8 +366,12 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                     f"             to hide it, {_hide(series)}",
                 ], found)
                 continue
-            if not released and not upcoming:
-                complete += 1
+            other_format = [gap for gap in find_format_gaps(
+                series, found.books, found.match.owned_ids, config.want_formats, config.include_fractional)
+                if gap[0].id not in config.ignore_books] if config.want_formats else []
+            # A series with every book in some format is complete, whatever formats are lacking.
+            complete += not released and not upcoming
+            if not released and not upcoming and not other_format:
                 continue
 
             lines = []
@@ -379,6 +384,12 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             if outcome is not None:
                 for book in upcoming:
                     outcome.add(series, book, "soon")
+            for book, have, lacking in other_format:
+                have, lacking = sorted(have), sorted(lacking)
+                lines.append(_book_line("[FORMAT]", book, f"  no {' or '.join(lacking)}, have {' and '.join(have)}"))
+                if outcome is not None:
+                    outcome.add(series, book, "format", have=have, lacking=lacking)
+            formats += len(other_format)
             with_missing += bool(released)
             missing += len(released)
             soon += len(upcoming)
@@ -392,15 +403,17 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     emit("")
     summary = (
         f"Summary: {checked} series, {complete} complete, {missing} missing books in "
-        f"{with_missing} series, {soon} coming soon, {review} need review, {failed} failed, "
+        f"{with_missing} series, {soon} coming soon, "
+        + (f"{formats} lacking a format, " if config.want_formats else "") +
+        f"{review} need review, {failed} failed, "
         f"{client.requests} Hardcover requests"
     )
     emit(summary)
     if outcome is not None:
         outcome.summary = summary
         outcome.counts = {"series": checked, "complete": complete, "missing": missing,
-                          "series_with_missing": with_missing, "soon": soon, "review": review,
-                          "failed": failed}
+                          "series_with_missing": with_missing, "soon": soon, "lacking_format": formats,
+                          "review": review, "failed": failed}
     if checked and failed == checked:
         raise ApiError("every lookup failed")
     return failed

@@ -1069,7 +1069,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.go("", [1]), (1, []))
 
     def test_loop_survives_failed_run(self):
-        self.assertEqual(self.go("5", [1, 0, 2]), (2, [3600] * 10))
+        self.assertEqual(self.go("5", [1, 0, 2]), (2, [900] + [3600] * 5))
 
     def test_restart_waits_for_rest_of_interval(self):
         self.record_run(1_000_000)
@@ -1122,7 +1122,7 @@ class ScheduleTests(unittest.TestCase):
             seen.append(alive.exists())
             alive.unlink()
 
-        with mock.patch.object(cli, "run_once", side_effect=[1, 2]), mock.patch("builtins.print"):
+        with mock.patch.object(cli, "run_once", side_effect=[0, 2]), mock.patch("builtins.print"):
             self.assertEqual(cli.main(env, sleep), 2)
         self.assertEqual(seen, [True, True])
         self.assertTrue(alive.exists())

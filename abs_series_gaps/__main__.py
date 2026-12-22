@@ -12,6 +12,7 @@ Options (for one-off runs next to the service, e.g. via `podman exec`):
 
 import datetime
 import fcntl
+import json
 import os
 import platform
 import signal
@@ -75,10 +76,35 @@ def _lock(directory):
 
 
 def _write_report(path, lines):
-    """Write the report next to `path`, then swap it in; durable across power loss."""
+    """Write the report lines to `path`, credentials masked."""
+    _replace_file(path, "".join(redact_module.redact(line) + "\n" for line in lines))
+
+
+def _masked(value):
+    """`value` with credentials masked in every string; masking the finished JSON could break its quoting."""
+    if isinstance(value, str):
+        return redact_module.redact(value)
+    if isinstance(value, dict):
+        return {key: _masked(item) for key, item in value.items()}
+    return [_masked(item) for item in value] if isinstance(value, list) else value
+
+
+def _write_json(path, outcome):
+    """report.json: the findings of the last complete run, for dashboards and scripts."""
+    report = {
+        # Raised only when a field changes meaning or goes away.
+        "schema": 1, "version": __version__,
+        "finished": datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds"),
+        "summary": outcome.counts, "books": outcome.books,
+    }
+    _replace_file(path, json.dumps(_masked(report), ensure_ascii=False, indent=2) + "\n")
+
+
+def _replace_file(path, text):
+    """Write `text` next to `path`, then swap it in; durable across power loss."""
     partial = path.with_name(path.name + ".partial")
     with partial.open("w", encoding="utf-8") as report:
-        report.writelines(redact_module.redact(line) + "\n" for line in lines)
+        report.write(text)
         report.flush()
         os.fsync(report.fileno())
     os.replace(partial, path)
@@ -295,6 +321,7 @@ def _locked_run(config, checks=None):
         # first, then commit: if the commit fails, NEW shows again next run
         # rather than being lost.
         _write_report(config.directory / "report.txt", lines)
+        _write_json(config.directory / "report.json", outcome)
         # The notification is queued in the same commit that records NEW, so a stop
         # before delivery cannot lose it; only a complete run reports books.
         store.finish(sources, *_run_message(config, outcome))
@@ -392,6 +419,18 @@ def _first_wait(env, hours, clock):
 
 
 HEARTBEAT = 3600
+# Waits before trying an incomplete run again; after these, back to the normal interval.
+RETRY = (15 * 60, 3600, 4 * 3600)
+
+
+def _completed_since(directory, started, clock):
+    """True if a run, this process's or a one-off next to it, was completed after `started`.
+
+    Exit status 1 alone doesn't say: a complete run with some failed lookups has
+    it too, and repeating that one would drop its NEW markers from the report.
+    """
+    last = Store.last_run(directory / "cache.db", clock())
+    return last is not None and last >= started
 
 
 def _wait(seconds, sleep, clock, beat=lambda: None):
@@ -431,7 +470,8 @@ def _added_sources(env, directory):
 def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     """Run once, or loop when an interval is set.
 
-    In loop mode an incomplete run is retried at the next interval; a
+    In loop mode an incomplete run is retried after each RETRY wait (never
+    longer than the interval), then at the next interval; a
     configuration error still exits so that it gets noticed. After a restart
     the loop waits out the rest of the interval since the last complete run,
     unless RUN_ON_START is true.
@@ -487,11 +527,27 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
             print(f"Last run finished {stamp(at=last)}; next run {stamp(hours, at=last)}",
                   flush=True)
             _wait(wait, sleep, clock, lambda: health.touch(directory))
+    retries = 0
     while True:
         health.touch(directory)
+        started = clock()
         status = run_once()
         if not hours or status == 2:
             return status
+        if status and retries < len(RETRY) and not _completed_since(directory, started, clock):
+            wait = min(RETRY[retries], hours * 3600)
+            retries += 1
+            print(f"Run incomplete: retry {retries} of {len(RETRY)} at {stamp(wait / 3600)}", flush=True)
+            _wait(wait, sleep, clock, lambda: health.touch(directory))
+            if not _completed_since(directory, started, clock):
+                continue
+            # A one-off run completed meanwhile: the interval counts from there.
+            wait, last = _first_wait(env, hours, clock)
+            retries = 0
+            print(f"Another run finished {stamp(at=last)}; next run {stamp(wait / 3600)}", flush=True)
+            _wait(wait, sleep, clock, lambda: health.touch(directory))
+            continue
+        retries = 0
         print(f"Next run {stamp(hours)} (every {hours} hours)", flush=True)
         _wait(hours * 3600, sleep, clock, lambda: health.touch(directory))
 

@@ -18,7 +18,7 @@
   <!-- Unraid's nobody:users owns appdata; the root filesystem stays read-only. -->
   <ExtraParams>--user 99:100 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges</ExtraParams>
   <PostArgs/>
-  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/abs-series-gaps" Mode="rw" Description="cache.db and report.txt" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/abs-series-gaps</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/abs-series-gaps" Mode="rw" Description="cache.db, report.txt and report.json" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/abs-series-gaps</Config>
   <Config Name="ABS_URL" Target="ABS_URL" Default="http://192.168.1.10:13378" Mode="" Description="Audiobookshelf URL, with http:// and port (empty for Calibre only)" Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="ABS_API_KEY" Target="ABS_API_KEY" Default="" Mode="" Description="Audiobookshelf: Settings &gt; API Keys (empty for Calibre only)" Type="Variable" Display="always" Required="false" Mask="true"/>
   <Config Name="HARDCOVER_TOKEN" Target="HARDCOVER_TOKEN" Default="" Mode="" Description="Hardcover: account settings > API" Type="Variable" Display="always" Required="true" Mask="true"/>
@@ -40,5 +40,6 @@
   <Config Name="PINS" Target="PINS" Default="" Mode="" Description="Series name=Hardcover ID;Other=ID (longer lists: pins.txt in Config; or use --review)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="INCLUDE_FRACTIONAL" Target="INCLUDE_FRACTIONAL" Default="false" Mode="" Description="Prequels (#0) and novellas (#1.5)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="INCLUDE_UPCOMING" Target="INCLUDE_UPCOMING" Default="true" Mode="" Description="[SOON] lines" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
-  <Config Name="CACHE_DAYS" Target="CACHE_DAYS" Default="7" Mode="" Description="How long Hardcover results are reused" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
+  <Config Name="WANT_FORMATS" Target="WANT_FORMATS" Default="" Mode="" Description="audio, ebook or both: also list books you own, but not in that format" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="CACHE_DAYS" Target="CACHE_DAYS" Default="7" Mode="" Description="Longest time a Hardcover result is reused" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
 </Container>

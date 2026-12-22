@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 import urllib.parse
+import zlib
 from pathlib import Path
 
 # Bump when the shape of cached lookups changes; older entries are then dropped.
@@ -14,6 +15,11 @@ DECODE_ERRORS = (ValueError, KeyError, TypeError)
 BUSY_TIMEOUT = 30
 # Primary result codes meaning another connection holds the database: transient, not a setup problem.
 BUSY = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+# Lookups expire between this share of CACHE_DAYS and all of it, so those of one
+# run (a first run looks up everything) don't all come due in the same later run.
+EARLIEST_EXPIRY = 0.7
 
 
 def is_busy(err):
@@ -119,14 +125,16 @@ class Store:
         except sqlite3.Error:
             return None
 
-    def _fresh(self, at):
+    def _fresh(self, key, at):
         # A timestamp in the future means the clock went back: do not trust it.
-        return 0 <= self._clock() - at < self._max_age
+        # The spread depends on the time too, so series that once expired together drift apart.
+        spread = zlib.crc32(f"{key}|{at}".encode()) / 2 ** 32
+        return 0 <= self._clock() - at < self._max_age * (EARLIEST_EXPIRY + (1 - EARLIEST_EXPIRY) * spread)
 
     def cached(self, key, produce, decode=lambda value: value):
         """Return decode(fresh cached value for `key`), else produce, store and decode it."""
         row = self._db.execute("SELECT at, value FROM cache WHERE key = ?", (key,)).fetchone()
-        if row and self._fresh(row[0]):
+        if row and self._fresh(key, row[0]):
             try:
                 return decode(json.loads(row[1]))
             except DECODE_ERRORS:

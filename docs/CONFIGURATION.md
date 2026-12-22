@@ -36,7 +36,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `ABS_API_KEY` or `ABS_API_KEY_FILE` | required with `ABS_URL` | ABS API key |
 | `CALIBRE_LIBRARY` | none | Calibre library folder(s) inside the container, `;` separated, e.g. `/calibre` ([Calibre](#calibre)) |
 | `HARDCOVER_TOKEN` or `HARDCOVER_TOKEN_FILE` | required | Hardcover API key |
-| `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` (up to `8760`) repeats `N` hours after each complete run |
+| `RUN_INTERVAL_HOURS` | `0` | `0` runs once; `N` (up to `8760`) repeats `N` hours after each complete run; an incomplete run is retried sooner ([Failures](#failures-and-restarts)) |
 | `RUN_ON_START` | `false` | `true` runs at every container start instead of resuming the schedule (see below) |
 | `DEBUG` | `false` | `true` logs every API request and raw reply to stderr (shortened; credential fields are redacted) |
 | `TZ` | `UTC` | IANA name such as `America/New_York`; used for log times and release dates |
@@ -46,7 +46,8 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `PINS` | none | `Series name=ID;Other series=ID`; or [`pins.txt`](#lists) |
 | `INCLUDE_FRACTIONAL` | `false` | Prequels (#0) and novellas (#1.5) |
 | `INCLUDE_UPCOMING` | `true` | `[SOON]` lines |
-| `CACHE_DAYS` | `7` | How long Hardcover results are reused |
+| `WANT_FORMATS` | none | `audio`, `ebook` or both: also list books you own, but not in that format ([Formats](#formats)) |
+| `CACHE_DAYS` | `7` | Longest time a Hardcover result is reused; each expires after 70-100% of it, so they don't all come due in one run |
 | `NTFY_URL` | none | ntfy topic URL, e.g. `https://ntfy.sh/my-books` ([Notifications](#notifications)) |
 | `NTFY_TOKEN` or `NTFY_TOKEN_FILE` | none | ntfy access token, for a protected topic |
 | `APPRISE_URL` | none | Apprise API endpoint: `http://apprise:8000/notify/KEY` (saved config) or `http://apprise:8000/notify` with `APPRISE_TARGETS` |
@@ -55,7 +56,7 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `WEBHOOK_URL` or `WEBHOOK_URL_FILE` | none | Any URL that takes a JSON `POST` |
 | `NOTIFY_ON` | `new` | `new`: only when a run finds `NEW` missing books; `missing`: whenever anything is missing; `always`: every complete run |
 | `NOTIFY_ERRORS` | `true` | Also notify when a run is aborted or a key is rejected |
-| `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt`, the lists, the run lock `.lock` and `.failures` (failures already notified); must be local disk (file locks) |
+| `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt`, `report.json`, the lists, the run lock `.lock` and `.failures` (failures already notified); must be local disk (file locks) |
 
 In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`. For more than a few entries, use the list files below.
 
@@ -79,7 +80,7 @@ Up to 10 books are listed with their Hardcover links; the rest are counted ("and
 |---|---|---|
 | ntfy | `NTFY_URL=https://ntfy.sh/my-books` | Self-hosted too (`http://ntfy:80/books`). Protected topic: `NTFY_TOKEN=tk_...`. Failures are sent with high priority. |
 | Apprise | `APPRISE_URL=http://apprise:8000/notify/abs` | Needs an [Apprise API](https://github.com/caronc/apprise-api) container; reaches everything Apprise supports (Discord, Telegram, Pushover, Gotify, email, ...). Use a saved config key, optionally `APPRISE_TAG`, or `APPRISE_URL=http://apprise:8000/notify` plus `APPRISE_TARGETS=discord://...`. |
-| Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
+| Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`/`format`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
 
 - Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. The same failure is sent at most once a day until a run completes, so a container that restarts over and over on an expired key doesn't send a message each time.
 - A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report. The message stays queued in `cache.db` and is tried once at the start of each later run; it is dropped after at least 3 runs and 3 days.
@@ -106,7 +107,7 @@ CALIBRE_LIBRARY=/calibre
 - The folder must be readable by the container user (UID 1000, Unraid 99). Several libraries: `CALIBRE_LIBRARY=/calibre;/calibre2` with one mount each.
 - A library with no `metadata.db` (wrong mount or path) is skipped with a warning while another source is left; with nothing left to read it is a configuration error (exit 2). The mount target and `CALIBRE_LIBRARY` must be the same path.
 - A library that the last complete run did read, but that has no `metadata.db` now (usually not mounted yet), fails the run instead: the old report stays, rather than listing every book only Calibre has as `[MISSING] NEW`. If the library is gone for good, remove it from `CALIBRE_LIBRARY`.
-- The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried at the next interval. So does one that finds a write Calibre never finished (`metadata.db-journal`); open the library in Calibre once to repair it.
+- The file is never written. If Calibre is saving at that moment, the read waits up to 10 seconds; a run that still can't read it fails and is retried. So does one that finds a write Calibre never finished (`metadata.db-journal`); open the library in Calibre once to repair it.
 
 ## Lists
 
@@ -159,11 +160,46 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 | `[MISSING]` | Released and not in your library; `NEW` at the end = first seen this run |
 | `[SOON]` | Has a future release date |
 | `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title (one book in parts, or a narrator in the title field) |
+| `[FORMAT]` | You own it, but not in a format named in `WANT_FORMATS` ([Formats](#formats)) |
 | `[ERROR]` | Lookup failed for this series |
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
 
 Exit code: 0 ok, 1 incomplete or skipped run, 2 bad configuration, rejected key or unknown option. With [notifications](#notifications) set, a complete run can also send a message.
+
+### Formats
+
+A book you own in any format is never `[MISSING]`. To also see which ones you lack as an audiobook, set `WANT_FORMATS=audio` (or `ebook`, or `audio;ebook` for both):
+
+```text
+   [FORMAT]  #2 Idoru (1996-09-01) [430561]  no audio, have ebook  https://hardcover.app/books/idoru
+```
+
+- It covers every series, also those you only collect in the other format. Hide single books with `ignore-books.txt` or whole series with `ignore-series.txt`.
+- It doesn't check that the book was ever published in that format.
+- A copy is recognized by its number or title. One that fits neither may be the copy in question, so then nothing is reported.
+- A series that only lacks formats still counts as complete. `[FORMAT]` books never cause a notification and are never `NEW`.
+
+### report.json
+
+The findings of the last complete run, for dashboards and scripts. Replaced together with `report.txt`:
+
+```json
+{
+  "schema": 1,
+  "version": "0.6.0",
+  "finished": "2026-12-22T08:06:01-05:00",
+  "summary": {"series": 287, "complete": 241, "missing": 14, "series_with_missing": 9, "soon": 5,
+              "lacking_format": 0, "review": 6, "failed": 0},
+  "books": [{"kind": "missing", "new": true, "series": "Sprawl", "author": "William Gibson", "position": 3.0,
+             "title": "Mona Lisa Overdrive", "release_date": "1988-10-01", "hardcover_id": 3,
+             "url": "https://hardcover.app/books/mona-lisa-overdrive"}]
+}
+```
+
+- `kind` is `missing`, `soon` or `format`; `format` books also have `have` and `lacking` lists.
+- Check `finished` for freshness: a failed run leaves the file as it was.
+- It is only a file. A dashboard that reads URLs, such as Homepage's `customapi` widget, needs a web server (Caddy, nginx) that serves this one file. Don't serve the whole config folder.
 
 ## Key check
 
@@ -187,7 +223,7 @@ Both sources merged: 112 series to check
 - `Audiobookshelf: 287 books in 21 series` comes after the check, once the library has been read: only books that belong to a series are read.
 
 - A rejected, expired or under-scoped key stops with a configuration error (exit 2) that names the setting. A `CALIBRE_LIBRARY` with no `metadata.db` only warns, unless it was the only source. In loop mode that ends the service, so it shows up in `systemctl`/`docker ps` instead of failing quietly every day.
-- An unreachable service is a normal failed run (exit 1), retried at the next interval; the message says to check `ABS_URL` and the port.
+- An unreachable service is a normal failed run (exit 1), retried after 15 minutes; the message says to check `ABS_URL` and the port.
 - After a restart, loop mode checks the keys at once, even when the next run is hours away.
 - Audiobookshelf older than 2.26.0 gets a warning.
 - `--check` runs only this test, without a run or touching the cache: `podman exec abs-series-gaps python -m abs_series_gaps --check` (exit 0 ok, 1 unreachable, 2 key rejected).
@@ -203,12 +239,12 @@ The loop touches `.alive` in the config folder when it starts, before each serie
 
 ## Failures and restarts
 
-- `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and the next run retries.
+- `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and loop mode tries again after 15 minutes, 1 hour and 4 hours (never later than the interval), then at the next interval. A complete run in which some lookups failed is not repeated early. If a one-off run completes while a retry is waiting, the interval counts from that run.
 - Each finished lookup is cached at once, so a retry continues where the last run stopped.
 - After a restart (reboot, image update, `.env` change) loop mode does not run at once: it waits for the rest of the interval since the last complete run and logs when that is. To see a change now, do a one-shot run, or set `RUN_ON_START=true` to run at every start. That is safe to leave on: a restart then costs one extra run, mostly served from the cache.
 - Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally. `--review` asks its questions after its run has released the lock, so an open prompt never makes the service skip a run.
 - A run that finds no series at all (often the API key's user can't see the book libraries) is not complete: the old report stays and nothing is recorded.
-- `cache.db` locked by another program (an open `sqlite3` shell, a backup tool) is a failed run, retried next interval; it doesn't stop the service.
+- `cache.db` locked by another program (an open `sqlite3` shell, a backup tool) is a failed run, retried after 15 minutes; it doesn't stop the service.
 - A key with a line break or non-ASCII character (a second line in a `*_FILE`, a stray character from copying) is a configuration error naming the setting. A byte-order mark at the start of a `*_FILE` is ignored.
 - A damaged `cache.db` is renamed to `cache.db.corrupt-<time>` and a new one is started (queued notifications in it are lost); the next run is treated as a first run, so it shows no `NEW`.
 - An upgrade that changes the cache format clears cached lookups once; seen gaps are kept.

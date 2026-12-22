@@ -23,4 +23,4 @@
 - [x] 0.5.1 Boundary audit 2 fixes 22-32 (see plan.md) with tests, docs
 - [x] 0.6.0 Boundary audit 3 fixes 33-51 (see plan.md) with tests, docs
 - [ ] Tag v0.6.0 after merge (owner)
-- [ ] Decide on the suggestions under "Boundary audit 3" in plan.md (owner)
+- [x] 0.6.0 Retries, spread cache expiry, report.json, WANT_FORMATS, with tests, docs

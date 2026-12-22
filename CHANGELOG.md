@@ -4,6 +4,13 @@ Release notes for each tag are taken from the matching section below.
 
 ## 0.6.0
 
+New:
+
+- An incomplete run is retried after 15 minutes, 1 hour and 4 hours, then at the next interval. Before, one failed connection cost a whole `RUN_INTERVAL_HOURS`.
+- `WANT_FORMATS` (`audio`, `ebook` or both) also lists books you own, but not in that format, as `[FORMAT]`. Off by default.
+- `report.json` next to `report.txt`: summary numbers and books of the last complete run.
+- Cached lookups expire after 70-100% of `CACHE_DAYS`, so they no longer all come due in the same run.
+
 Fixes from a third pass over everything the tool reads and writes (plan.md, boundary audit 3).
 
 Check before upgrading: `ABS_URL`, `NTFY_URL`, `APPRISE_URL` and `WEBHOOK_URL` with `user:password@`, an invalid port or a space are now configuration errors (they never worked). An `ABS_URL` that redirects to another server or port is refused; use the final address.

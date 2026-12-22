@@ -26,6 +26,7 @@ class Config:
     cache_days: int
     calibre_libraries: list = None
     notify: notify_module.Settings = None
+    want_formats: frozenset = frozenset()
 
     @property
     def uses_abs(self):
@@ -83,6 +84,14 @@ def _url(value):
     if parts.query or parts.fragment:
         raise ValueError("ABS_URL: must be the base address, without ? or #")
     return value
+
+
+def _formats(env):
+    """WANT_FORMATS: "audio", "ebook" or both, separated by ";" or ","."""
+    wanted = set(env.get("WANT_FORMATS", "").lower().replace(",", " ").replace(";", " ").split())
+    if unknown := wanted - {"audio", "ebook"}:
+        raise ValueError(f"WANT_FORMATS: use audio, ebook or both, not '{', '.join(sorted(unknown))}'")
+    return frozenset(wanted)
 
 
 def directory(env=os.environ):
@@ -192,4 +201,5 @@ def load(env=os.environ):
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),
         calibre_libraries=calibre,
         notify=notify_module.load(env, _secret),
+        want_formats=_formats(env),
     )

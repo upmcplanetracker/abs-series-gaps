@@ -1,6 +1,7 @@
 __pycache__/
 *.db
 report.txt*
+report.json*
 .env
 *.db.corrupt-*
 .lock

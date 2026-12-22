@@ -102,16 +102,17 @@ Third pass. Each row was reproduced with a failing test on 0.5.4 first (`tests/t
 Also checked: 46 × `kill -9` at random points of a run: no torn report, `cache.db` intact, reruns continue from the cache.
 
 Not changed:
-- A failed run (ABS not up yet after a reboot) waits a full interval. See suggestion 1.
 - ABS items whose files are missing on disk (`isMissing`) count as owned: when a disk isn't mounted ABS marks everything missing, so not counting them would flood the report.
 - A configuration error still ends the service, also when a list file is mid-edit; the restart policy brings it back.
 
-Suggestions, not implemented (owner's call):
-1. Retry a failed run after 15 min, 1 h, 4 h instead of the full interval. With `RUN_INTERVAL_HOURS=168`, one bad minute costs a week.
-2. Spread cache expiry (`CACHE_DAYS` ± 20 % per series), so lookups don't all expire in the same run.
-3. `report.json` next to `report.txt` for dashboards; the data already exists in `run.Outcome`.
-4. Per-format gaps ("audiobook missing, ebook owned").
-5. Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
+Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
+
+## Improvements (0.6.0)
+
+- Retry: `RETRY` in `__main__.py` (15 min, 1 h, 4 h, each capped at the interval), then the normal interval, then the cycle starts over. Only incomplete runs: exit status 1 also means "complete, some lookups failed", and repeating that would drop its `NEW` markers. Told apart by the last run recorded in `cache.db`, which also catches a one-off run that completes during the wait.
+- Cache expiry: 70-100% of `CACHE_DAYS` by a hash of key and time, not ±: `CACHE_DAYS` stays the upper limit, so `CACHE_DAYS=1` still refreshes daily. No stored field, no cache version bump.
+- `report.json`: `run.Outcome` plus version and finish time; `schema` for later changes. Strings are masked before encoding, because masking the finished JSON could break its quoting. A file, not a web server.
+- `WANT_FORMATS`: `find_format_gaps` in `match.py`, per copy by number and title. Hardcover IDs aren't tracked per copy, so a book owned by ID while a copy in the lacking format is unplaced is left out rather than guessed. Whether the format was ever published is not checked.
 
 ## Readable report (Dec 2026, from the first real run)
 - `[GAP]` renamed `[MISSING]`; `[NEW]` became a `NEW` suffix on `[MISSING]`.
