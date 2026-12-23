@@ -21,7 +21,10 @@ _FIELD = re.compile(
     re.IGNORECASE,
 )
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
-_BEARER = re.compile(r"(Bearer\s+)[^\s\"',;]+", re.IGNORECASE)
+# At least 8 token characters with a letter and a digit: "The Bearer of Bad News" or a
+# pin for "Standard Bearer" is a title. Configured keys are masked by layer 1 whatever they look like.
+_BEARER = re.compile(
+    r"(\bBearer\s+)(?=[\w.~+/=-]*[A-Za-z])(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}", re.IGNORECASE | re.ASCII)
 
 
 def add_secret(value):

@@ -1,5 +1,6 @@
 """Read series and owned books from a Calibre library's metadata.db (read-only)."""
 
+import os
 import re
 import sqlite3
 import urllib.parse
@@ -26,7 +27,8 @@ def database(path):
 
 
 def _connect(path, immutable=False):
-    uri = f"file:{urllib.parse.quote(str(path))}?mode=ro{'&immutable=1' if immutable else ''}"
+    # fsencode: a path need not be valid UTF-8.
+    uri = f"file:{urllib.parse.quote(os.fsencode(path))}?mode=ro{'&immutable=1' if immutable else ''}"
     db = sqlite3.connect(uri, uri=True, timeout=BUSY_MS / 1000)
     db.execute("PRAGMA query_only = 1")
     # One damaged title must not make the whole library unreadable.

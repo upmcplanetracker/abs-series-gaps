@@ -143,10 +143,9 @@ class RunTests(unittest.TestCase):
         failed = run([owned("Bad"), owned(asin="B000000001")], conf, client(post), store,
                      "2026-01-01", lines.append)
         store.close()
-        self.assertEqual(failed, 0)  # garbage parses to an empty catalog: reported, not fatal
+        self.assertEqual(failed, 1)  # garbage is an error for that series: not cached, not fatal
         self.assertTrue(any(line.startswith("== Bad · A. Writer   [") for line in lines))
-        self.assertTrue(any(line.startswith('   [CHECK]   Hardcover series "99" numbers none of its books')
-                            for line in lines))
+        self.assertTrue(any(line.startswith("   [ERROR]   lookup failed") for line in lines))
         self.assertTrue(any(line.startswith("   [MISSING] #2 Two") for line in lines))
 
     def test_unexpected_exception_is_a_series_error(self):
@@ -307,9 +306,10 @@ class HttpTests(unittest.TestCase):
 
     def test_debug_logs_requests_and_replies_without_token(self):
         class Reply:
-            status = 200
-            def read(self):
-                return b'{"data": {"me": [{"username": "x"}]}}' + b" " * 5000
+            status, length = 200, None
+            parts = [b'{"data": {"me": [{"username": "x"}]}}' + b" " * 5000, b""]
+            def read1(self, size):
+                return self.parts.pop(0)
             def __enter__(self):
                 return self
             def __exit__(self, *exc):

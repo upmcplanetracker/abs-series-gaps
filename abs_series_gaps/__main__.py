@@ -103,7 +103,9 @@ def _write_json(path, outcome):
 def _replace_file(path, text):
     """Write `text` next to `path`, then swap it in; durable across power loss."""
     partial = path.with_name(path.name + ".partial")
-    with partial.open("w", encoding="utf-8") as report:
+    # backslashreplace: a character that has no UTF-8 form (half of an emoji, a byte of a
+    # non-UTF-8 path) must not cost the report. The escape is valid in JSON too.
+    with partial.open("w", encoding="utf-8", errors="backslashreplace") as report:
         report.write(text)
         report.flush()
         os.fsync(report.fileno())
@@ -158,10 +160,15 @@ def run_once(fresh=False, interactive=False):
     return status
 
 
+def _calibre_source(path):
+    """Name of a Calibre library in the sources table; printable and storable for any path."""
+    return f"calibre:{path}".encode(errors="backslashreplace").decode()
+
+
 def active_sources(config):
     """Source names this run reads: "abs" and "calibre:<path>" for each library that is there."""
     names = {"abs"} if config.uses_abs else set()
-    names |= {f"calibre:{path}" for path in config.calibre_libraries or []
+    names |= {_calibre_source(path) for path in config.calibre_libraries or []
               if calibre_source.database(path).is_file()}
     return names
 
@@ -283,7 +290,7 @@ def _locked_run(config, checks=None):
             return 2, False
         sources = active_sources(config)
         before = Store.last_sources(config.directory / "cache.db")
-        configured = {f"calibre:{path}" for path in config.calibre_libraries or []}
+        configured = {_calibre_source(path) for path in config.calibre_libraries or []}
         if lost := (before or set()) & configured - sources:
             # An unmounted folder, usually: every book only it has would be reported as missing and NEW.
             raise ApiError(f"{_describe(lost)} was read by the last run but has no metadata.db now (not mounted?); "
@@ -300,7 +307,7 @@ def _locked_run(config, checks=None):
             books = sum(len(s.books) for s in from_abs)
             emit(f"Audiobookshelf: {books} book{'s' * (books != 1)} in {len(from_abs)} series")
         series = merge(from_abs, calibre_source.fetch_series(
-            [path for path in config.calibre_libraries or [] if f"calibre:{path}" in sources]))
+            [path for path in config.calibre_libraries or [] if _calibre_source(path) in sources]))
         if config.uses_abs and config.calibre_libraries:
             emit(f"Both sources merged: {len(series)} series to check")
         if not series:

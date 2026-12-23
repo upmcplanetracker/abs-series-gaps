@@ -10,7 +10,7 @@ from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, confirm, find_format_gaps, find_missing, resolve
 from .models import CatalogBook
-from .text import normalize, title_key
+from .text import normalize, series_key, title_key
 
 # Errors that are about the credentials or quota, not the series: stop the run.
 FATAL_STATUS = (401, 403, 429)
@@ -21,6 +21,8 @@ MAX_FAILURES_IN_A_ROW = 5
 DATA_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
 # Owned titles listed per series; the rest are counted.
 SHOWN_TITLES = 4
+# Unmatched list entries named per list; the rest are counted.
+SHOWN_UNMATCHED = 10
 # A progress line every this many series when nothing else was printed.
 PROGRESS_EVERY = 10
 
@@ -106,10 +108,37 @@ def _ignored(config, series):
     return any(normalize(n) in config.ignore_series for n in (series.name, *series.raw_names))
 
 
-def _lookup(series, config, client, store):
-    """Cached resolve + catalog fetch, or None. The key covers everything matching depends on."""
+def _unmatched(config, series_list):
+    """Warning lines for list entries that name no series of this run: a typo has no effect otherwise."""
+    present = {normalize(name) for series in series_list for name in (series.name, *series.raw_names)}
+    lines = []
+    for source, names in config.typed.items():
+        unused = [typed for name, typed in names.items() if name not in present]
+        if unused:
+            shown = ", ".join(f'"{name}"' for name in unused[:SHOWN_UNMATCHED])
+            more = f" (+{len(unused) - SHOWN_UNMATCHED} more)" if len(unused) > SHOWN_UNMATCHED else ""
+            lines.append(f"warning: {source}: no such series in your library: {shown}{more}")
+    return lines
+
+
+def _cache_key(series, config):
+    """Covers everything matching depends on."""
     pin = _setting(config.pins, series)
-    key = json.dumps([series.name, pin, sorted([b.asin, b.isbn, b.author] for b in series.books)])
+    return json.dumps([series.name, pin, sorted([b.asin, b.isbn, b.author] for b in series.books)])
+
+
+def _decode(data):
+    """Cached dict -> Found; raises on an unexpected shape."""
+    if data is None:
+        return None
+    match = Match(data["id"], data["confident"], data["how"], frozenset(data["owned_ids"]))
+    return Found(match, data["name"], data["slug"], data["author"],
+                 [CatalogBook(**b) for b in data["books"]])
+
+
+def _lookup(series, config, client, store):
+    """Cached resolve + catalog fetch, or None."""
+    pin = _setting(config.pins, series)
 
     def produce():
         match = resolve(series, client, pin)
@@ -131,15 +160,7 @@ def _lookup(series, config, client, store):
             "author": found["author"], "books": [dataclasses.asdict(b) for b in found["books"]],
         }
 
-    def decode(data):
-        """Cached dict -> Found; raises on an unexpected shape."""
-        if data is None:
-            return None
-        match = Match(data["id"], data["confident"], data["how"], frozenset(data["owned_ids"]))
-        return Found(match, data["name"], data["slug"], data["author"],
-                     [CatalogBook(**b) for b in data["books"]])
-
-    return store.cached(key, produce, decode)
+    return store.cached(_cache_key(series, config), produce, _decode)
 
 
 def _where_label(where, show_formats, show_sources):
@@ -285,6 +306,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     report.show_sources = len({b.source for s in todo for b in s.books if b.source}) > 1
     tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = formats = review = failed = in_a_row = 0
+    # Failures since Hardcover last answered; in_a_row starts over at every cached series.
+    unanswered = 0
     for series in todo:
         if beat:
             beat()
@@ -302,6 +325,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                     f"             fix the series or titles in ABS, or {_hide(series)}",
                 ])
                 continue
+            requests = client.requests
             try:
                 found = _lookup(series, config, client, store)
             except ApiError as err:
@@ -312,14 +336,38 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 problem = f"unexpected data ({type(err).__name__}: {err})"
             else:
                 problem = None
+            # Leads the block of a series whose lookup failed but whose last result is still there.
+            note = []
             if problem:
                 failed += 1
                 in_a_row += 1
-                report.block(series, [f"   [ERROR]   lookup failed: {problem}"])
+                unanswered += 1
+                # Without it, the missing books of this series would drop out of the report.
+                last, at = store.last_good(_cache_key(series, config), _decode) or (None, 0)
+                error = f"   [ERROR]   lookup failed: {problem}"
+                if last is None:
+                    store.lookup_failed(series_key(series.name))
+                if last is None or in_a_row >= MAX_FAILURES_IN_A_ROW:
+                    report.block(series, [error])
                 if in_a_row >= MAX_FAILURES_IN_A_ROW:
                     raise ApiError(f"stopping: {in_a_row} lookups in a row failed")
-                continue
-            in_a_row = 0
+                if unanswered >= MAX_FAILURES_IN_A_ROW:
+                    # Cached series in between: an outage, or a few series that always fail?
+                    # The second must not stop every run.
+                    try:
+                        client.ping()
+                    except ApiError as err:
+                        raise ApiError(f"stopping: {unanswered} lookups in a row failed; {err}", err.status) from None
+                    unanswered = 0
+                if last is None:
+                    continue
+                found = last
+                note = [error, f"             below: the last result, from {datetime.date.fromtimestamp(at)}"]
+            else:
+                in_a_row = 0
+                if client.requests > requests:
+                    unanswered = 0
+            known = store.lookup_worked(series_key(series.name))
 
             if found is None:
                 review += 1
@@ -331,7 +379,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             if not found.books:
                 review += 1
                 link = series_url(found.slug)
-                report.check(series, [
+                report.check(series, note + [
                     f"   [CHECK]   Hardcover series \"{found.name or found.match.series_id}\" numbers none of "
                     f"its books, so gaps can't be checked{'  ' + link if link else ''}",
                     f"             to hide it, {_hide(series)}",
@@ -342,7 +390,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 review += 1
                 by = f" by {found.author}" if found.author else ""
                 link = series_url(found.slug)
-                report.check(series, [
+                report.check(series, note + [
                     f"   [CHECK]   unsure match: Hardcover \"{found.name}\"{by}{'  ' + link if link else ''}",
                     f"             if right, {_pin_hint(series, found.match.series_id)}",
                     f"             if not, {_hide(series)}",
@@ -360,7 +408,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             omnibus = collection_book(series, found.books) if released else None
             if omnibus:
                 review += 1
-                report.check(series, [
+                report.check(series, note + [
                     f"   [CHECK]   you have \"{omnibus.title}\" itself; Hardcover splits it into "
                     f"{len(found.books)} books, so it is probably a collection",
                     f"             to hide it, {_hide(series)}",
@@ -370,13 +418,16 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 series, found.books, found.match.owned_ids, config.want_formats, config.include_fractional)
                 if gap[0].id not in config.ignore_books] if config.want_formats else []
             # A series with every book in some format is complete, whatever formats are lacking.
-            complete += not released and not upcoming
+            complete += not released and not upcoming and not note
             if not released and not upcoming and not other_format:
+                if note:
+                    report.block(series, [error, f"             nothing missing in the last result, from "
+                                                 f"{datetime.date.fromtimestamp(at)}"], found)
                 continue
 
-            lines = []
+            lines = note
             for book in released:
-                new = store.mark_gap(book.id)
+                new = store.mark_gap(book.id) and not known
                 lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
                 if outcome is not None:
                     outcome.add(series, book, "missing", new)
@@ -401,6 +452,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 progress(f"-- {tracker.at(checked)}")
 
     emit("")
+    for line in _unmatched(config, series_list):
+        emit(line)
     summary = (
         f"Summary: {checked} series, {complete} complete, {missing} missing books in "
         f"{with_missing} series, {soon} coming soon, "

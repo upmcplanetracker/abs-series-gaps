@@ -3,7 +3,7 @@
 import os
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import notify as notify_module, redact
@@ -27,6 +27,9 @@ class Config:
     calibre_libraries: list = None
     notify: notify_module.Settings = None
     want_formats: frozenset = frozenset()
+    # What was typed in the lists, to name entries that match nothing:
+    # {"pins.txt": {normalized series name: name as typed}, "PINS": ..., ...}
+    typed: dict = field(default_factory=dict)
 
     @property
     def uses_abs(self):
@@ -142,22 +145,25 @@ def _without_comment(line):
 
 
 def _pin(item, source):
-    """"Series name=123" (spaces around = allowed) -> (normalized name, 123)."""
+    """"Series name=123" (spaces around = allowed) -> (name as typed, 123)."""
     # The first "= number" that ends the entry or is followed by a note: both the
     # name and the note may contain "=".
     if match := re.fullmatch(r"(.*?\S)\s*=\s*([0-9]+)\s*(?:#.*)?", item.strip()):
-        return normalize(match[1]), _number(match[2], source)
+        return match[1], _number(match[2], source)
     name, separator, series_id = item.rpartition("=")
     if not separator or not name.strip():
         raise ValueError(f"{source}: expected 'Series name=ID', got '{item}'")
-    return normalize(name), _number(_without_comment(series_id), source)
+    return name.strip(), _number(_without_comment(series_id), source)
 
 
 def _pins(env, directory):
-    """PINS env ("A=1;B=2") plus pins.txt lines ("A = 1"); the file wins on conflict."""
-    pins = dict(_pin(item, "PINS") for item in _items(env, "PINS"))
-    pins.update(_pin(line, PINS_FILE) for line in _lines(directory, PINS_FILE))
-    return pins
+    """({normalized name: ID}, names as typed per source); pins.txt wins over the PINS setting."""
+    pins, typed = {}, {}
+    for source, entries in (("PINS", _items(env, "PINS")), (PINS_FILE, _lines(directory, PINS_FILE))):
+        for name, series_id in (_pin(entry, source) for entry in entries):
+            pins[normalize(name)] = series_id
+            typed.setdefault(source, {})[normalize(name)] = name
+    return pins, typed
 
 
 def load(env=os.environ):
@@ -185,17 +191,21 @@ def load(env=os.environ):
     ignore_books = env.get("IGNORE_BOOKS", "").replace(",", ";")
     book_ids = [i for i in ignore_books.split(";") if i.strip()]
     file_ids = [_without_comment(line) for line in _lines(folder, IGNORE_BOOKS_FILE)]
-    series_names = _items(env, "IGNORE_SERIES") + _lines(folder, IGNORE_SERIES_FILE)
+    pins, typed = _pins(env, folder)
+    for source, names in (("IGNORE_SERIES", _items(env, "IGNORE_SERIES")),
+                          (IGNORE_SERIES_FILE, _lines(folder, IGNORE_SERIES_FILE))):
+        typed[source] = {normalize(name): name for name in names}
     return Config(
         abs_url=_url(values["ABS_URL"]) if values["ABS_URL"] else "",
         abs_token=values["ABS_API_KEY"],
         hardcover_token=values["HARDCOVER_TOKEN"],
         directory=folder,
         libraries=_items(env, "LIBRARIES"),
-        ignore_series={normalize(n) for n in series_names},
+        ignore_series={*typed["IGNORE_SERIES"], *typed[IGNORE_SERIES_FILE]},
         ignore_books={_number(i, "IGNORE_BOOKS") for i in book_ids}
         | {_number(i, IGNORE_BOOKS_FILE) for i in file_ids if i},
-        pins=_pins(env, folder),
+        pins=pins,
+        typed=typed,
         include_fractional=_flag(env, "INCLUDE_FRACTIONAL", False),
         include_upcoming=_flag(env, "INCLUDE_UPCOMING", True),
         cache_days=_number(env.get("CACHE_DAYS", "").strip() or "7", "CACHE_DAYS"),

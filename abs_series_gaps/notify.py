@@ -20,6 +20,8 @@ NAME = "abs-series-gaps"
 # Books listed in one message; the rest are counted ("and 7 more in report.txt").
 MAX_LISTED = 10
 TIMEOUT = 20
+# ntfy turns a longer message (UTF-8 bytes) into an attachment, or refuses it where those are off.
+NTFY_LIMIT = 4096
 RETRIES = 2
 NOTIFY_ON = ("new", "missing", "always")
 
@@ -59,6 +61,17 @@ class Settings:
     errors: bool = True
 
 
+def _fit(text, limit):
+    """`text` cut at a line end to at most `limit` UTF-8 bytes, with a note that it was cut."""
+    raw = text.encode(errors="backslashreplace")
+    if len(raw) <= limit:
+        return text
+    note = "\n... (shortened; see report.txt or the log)"
+    raw = raw[:limit - len(note)]
+    whole = raw.rpartition(b"\n")[0] or raw
+    return whole.decode(errors="ignore") + note
+
+
 def _ntfy(url, token):
     """https://ntfy.sh/my-topic -> JSON publish to https://ntfy.sh/ (UTF-8 safe titles)."""
     parts = urllib.parse.urlsplit(check_url(url, "NTFY_URL"))
@@ -69,7 +82,7 @@ def _ntfy(url, token):
 
     def payload(message):
         return {
-            "topic": topic, "title": message.title, "message": message.body,
+            "topic": topic, "title": message.title, "message": _fit(message.body, NTFY_LIMIT),
             "tags": ["warning"] if message.failure else ["books"],
             "priority": 4 if message.failure else 3,
         }
@@ -145,7 +158,7 @@ def load(env, secret):
 
 def _post(target, message, sleep):
     """POST the target's JSON; retries 429, 5xx and network errors. Raises NotifyError."""
-    data = json.dumps(target.payload(message), ensure_ascii=False).encode()
+    data = json.dumps(target.payload(message), ensure_ascii=False).encode(errors="backslashreplace")
     headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT, **target.headers}
     error = "not sent"
     for attempt in range(RETRIES + 1):

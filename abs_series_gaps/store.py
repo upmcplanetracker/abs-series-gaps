@@ -50,6 +50,9 @@ class Store:
             self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
             # The sources the last complete run read ("abs", "calibre:/calibre").
             self._db.execute("CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY)")
+            # Series whose lookup failed in a run without NEW markers: their gaps are not recorded
+            # yet, and are no news when the lookup works.
+            self._db.execute("CREATE TABLE IF NOT EXISTS unchecked (series TEXT PRIMARY KEY)")
             # Notifications of complete runs not yet delivered to every target (see Outbox).
             self._db.execute("CREATE TABLE IF NOT EXISTS outbox "
                              "(id INTEGER PRIMARY KEY, message TEXT, targets TEXT, attempts INTEGER, at REAL)")
@@ -63,7 +66,8 @@ class Store:
         except sqlite3.Error:
             self._db.close()
             raise
-        self._new = []
+        self._new, self._failed, self._checked = [], set(), set()
+        self._used = set()  # cache keys of this run's series
 
     @classmethod
     def open(cls, path, max_age_days, warn=print):
@@ -133,6 +137,7 @@ class Store:
 
     def cached(self, key, produce, decode=lambda value: value):
         """Return decode(fresh cached value for `key`), else produce, store and decode it."""
+        self._used.add(key)
         row = self._db.execute("SELECT at, value FROM cache WHERE key = ?", (key,)).fetchone()
         if row and self._fresh(key, row[0]):
             try:
@@ -143,6 +148,29 @@ class Store:
         with self._db:
             self._db.execute("REPLACE INTO cache VALUES (?, ?, ?)", (key, self._clock(), text))
         return decode(json.loads(text))
+
+    def last_good(self, key, decode=lambda value: value):
+        """(decoded value, when it was stored) of an expired entry, or None: for when `produce` failed."""
+        row = self._db.execute("SELECT at, value FROM cache WHERE key = ?", (key,)).fetchone()
+        try:
+            return (decode(json.loads(row[1])), row[0]) if row else None
+        except DECODE_ERRORS:
+            return None
+
+    def _unchecked(self, series):
+        return self._db.execute("SELECT 1 FROM unchecked WHERE series = ?", (series,)).fetchone() is not None
+
+    def lookup_failed(self, series):
+        """Remember a series key whose gaps this run could not find, if they were never recorded."""
+        if self.first_run or self._unchecked(series):
+            self._failed.add(series)
+
+    def lookup_worked(self, series):
+        """True if its gaps count as already known: the runs so far never got to check this series."""
+        known = self._unchecked(series)
+        if known:
+            self._checked.add(series)
+        return known
 
     def mark_gap(self, book_id):
         """Record a gap; True if it was not seen on an earlier run."""
@@ -161,13 +189,19 @@ class Store:
         `message` (a JSON-able dict) is queued for `targets` in the same
         transaction: the gaps it reports are recorded as seen only together
         with a notification that will survive a stop before delivery. Expired
-        lookups are removed: a series whose books changed leaves its old one behind.
+        lookups are removed (a series whose books changed leaves its old one
+        behind), except those of this run's series: they are the fallback when
+        the next lookup fails (last_good).
         """
         now = self._clock()
         with self._db:
             self._db.executemany("INSERT OR IGNORE INTO gaps VALUES (?)", self._new)
+            self._db.executemany("DELETE FROM unchecked WHERE series = ?", [(s,) for s in self._checked])
+            self._db.executemany("INSERT OR IGNORE INTO unchecked VALUES (?)", [(s,) for s in self._failed])
             self._db.execute("INSERT INTO runs VALUES (?)", (now,))
-            self._db.execute("DELETE FROM cache WHERE at <= ? OR at > ?", (now - self._max_age, now))
+            expired = {row[0] for row in self._db.execute(
+                "SELECT key FROM cache WHERE at <= ? OR at > ?", (now - self._max_age, now))}
+            self._db.executemany("DELETE FROM cache WHERE key = ?", [(key,) for key in expired - self._used])
             if sources:
                 self._db.execute("DELETE FROM sources")
                 self._db.executemany("INSERT INTO sources VALUES (?)", [(s,) for s in sorted(sources)])

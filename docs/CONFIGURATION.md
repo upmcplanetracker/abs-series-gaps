@@ -74,7 +74,7 @@ https://hardcover.app/books/...
 Summary: 287 series, 241 complete, 14 missing books in 9 series, ...
 ```
 
-Up to 10 books are listed with their Hardcover links; the rest are counted ("and 4 more in report.txt").
+Up to 10 books are listed with their Hardcover links; the rest are counted ("and 4 more in report.txt"). For ntfy the message is cut to its 4,096-byte limit.
 
 | Target | Setting | Notes |
 |---|---|---|
@@ -121,6 +121,8 @@ Ignores and pins can also live in plain text files in the config folder (`/confi
 
 Every `[CHECK]` prints the exact line to add. `--review` adds them for you.
 
+Series names in the lists (and in `PINS` and `IGNORE_SERIES`) that match no series of the run are named above the summary: `warning: pins.txt: no such series in your library: "Dnue"`. Usually a typo, a series that was renamed, or one in a library left out by `LIBRARIES`. Book IDs aren't checked.
+
 ## Review
 
 `--review` does one run, then goes through each `[CHECK]` and asks:
@@ -161,7 +163,7 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 | `[SOON]` | Has a future release date |
 | `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title (one book in parts, or a narrator in the title field) |
 | `[FORMAT]` | You own it, but not in a format named in `WANT_FORMATS` ([Formats](#formats)) |
-| `[ERROR]` | Lookup failed for this series |
+| `[ERROR]` | Lookup failed for this series. If an earlier result is cached, its findings follow with the date they are from; the series counts as failed, not complete. Not after you changed its books or its pin: then the old match may be wrong |
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
 
@@ -239,7 +241,7 @@ The loop touches `.alive` in the config folder when it starts, before each serie
 
 ## Failures and restarts
 
-- `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed, or every lookup failed. Then the old report stays and loop mode tries again after 15 minutes, 1 hour and 4 hours (never later than the interval), then at the next interval. A complete run in which some lookups failed is not repeated early. If a one-off run completes while a retry is waiting, the interval counts from that run.
+- `report.txt` is replaced, and missing books are recorded for `NEW`, only after a complete run. A run is not complete if it was stopped, Hardcover rejected the key (expired, missing scope) or hit its quota, 5 lookups in a row failed (series served from the cache don't count; if some are in between, Hardcover is asked once more whether it answers at all), or every lookup failed. Then the old report stays and loop mode tries again after 15 minutes, 1 hour and 4 hours (never later than the interval), then at the next interval. A complete run in which some lookups failed is not repeated early. If a one-off run completes while a retry is waiting, the interval counts from that run.
 - Each finished lookup is cached at once, so a retry continues where the last run stopped.
 - After a restart (reboot, image update, `.env` change) loop mode does not run at once: it waits for the rest of the interval since the last complete run and logs when that is. To see a change now, do a one-shot run, or set `RUN_ON_START=true` to run at every start. That is safe to leave on: a restart then costs one extra run, mostly served from the cache.
 - Only one run at a time uses `CONFIG_DIR`. A one-shot run started while the service is in the middle of a run is skipped (exit 1); while the service is waiting, it runs normally. `--review` asks its questions after its run has released the lock, so an open prompt never makes the service skip a run.
@@ -251,7 +253,7 @@ The loop touches `.alive` in the config folder when it starts, before each serie
 
 ## Debugging
 
-`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Credentials are replaced with `[redacted]` in everything the program writes (log, tracebacks, error messages, debug output, `report.txt`): your `ABS_API_KEY` and `HARDCOVER_TOKEN` wherever they appear, JSON fields named like credentials (such as the user token in Audiobookshelf's `/api/me`), and anything shaped like a JWT or a `Bearer` value. Still read a log before posting it publicly. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
+`DEBUG=true` logs each request (method, URL, GraphQL query and variables) and the raw reply, cut at 4,000 characters. Credentials are replaced with `[redacted]` in everything the program writes (log, tracebacks, error messages, debug output, `report.txt`): your `ABS_API_KEY` and `HARDCOVER_TOKEN` wherever they appear, JSON fields named like credentials (such as the user token in Audiobookshelf's `/api/me`), and anything shaped like a JWT or a `Bearer` token (8 or more characters with letters and digits). Still read a log before posting it publicly. Cached lookups are not repeated, so to see the replies for every series, combine it with a one-off fresh run:
 
 ```bash
 podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fresh 2>&1 | tee debug.log

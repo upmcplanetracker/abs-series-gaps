@@ -106,6 +106,12 @@ DEBUG_LIMIT = 4000
 ERROR_LIMIT = 1000
 
 
+# The socket timeout only limits the wait for the next bytes: a reply that keeps
+# trickling would hold the run for good, and one without end would fill the memory.
+BODY_SECONDS = 600
+BODY_BYTES = 256 * 1024 * 1024
+
+
 redact = redact_module.redact
 
 
@@ -136,6 +142,23 @@ def _error_body(err):
         err.close()
 
 
+def _read_body(resp):
+    """The whole reply; raises one of TRANSIENT if it is cut off, too slow or too large."""
+    deadline = time.monotonic() + BODY_SECONDS
+    raw = bytearray()
+    # read1 returns after each piece that arrives; read would wait for a full block.
+    while piece := resp.read1(1 << 16):
+        raw += piece
+        if len(raw) > BODY_BYTES:
+            raise ValueError(f"reply is larger than {BODY_BYTES >> 20} MB")
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"reply took too long (over {BODY_SECONDS:g} seconds)")
+    if resp.length:
+        # Unlike read(), read1 does not report a connection closed before Content-Length bytes.
+        raise http.client.IncompleteRead(bytes(raw), resp.length)
+    return bytes(raw)
+
+
 def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep):
     """GET `url`, or POST `body` as JSON, and return the decoded response.
 
@@ -154,7 +177,7 @@ def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep)
                + (f" {json.dumps(body, ensure_ascii=False)}" if body is not None else ""))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read()
+                raw = _read_body(resp)
                 _debug(f"<- {resp.status} {raw.decode(errors='replace')}")
                 return json.loads(raw)
         except urllib.error.HTTPError as err:
@@ -164,7 +187,8 @@ def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep)
             error = ApiError(f"HTTP {err.code} from {url} {detail}".rstrip() + redirect_hint(err), err.code)
             if err.code == 429:
                 after = ((err.headers and err.headers.get("Retry-After")) or "").strip()
-                wait = int(after) if after.isdecimal() else 60
+                # "0" would use up the retries within a second.
+                wait = max(int(after), wait) if after.isdecimal() else 60
                 # A long wait means the daily quota is gone: stop, do not sleep for hours.
                 if wait > 300:
                     raise error from None

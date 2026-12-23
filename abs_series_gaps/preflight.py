@@ -4,12 +4,12 @@ import re
 import sqlite3
 
 from . import abs_source, calibre_source
+from .hardcover import ME
 from .http import ApiError, request_json
 from .text import as_text
 
 # API keys were added in Audiobookshelf 2.26.0.
 MIN_ABS = (2, 26, 0)
-ME = "query Me { me { username } }"
 
 
 class KeyProblem(Exception):
