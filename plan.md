@@ -124,6 +124,11 @@ Fourth pass. Each row was reproduced with a failing test first (`tests/test_audi
 
 Not changed: a notification sent twice after a stop between delivery and the record of it (at-least-once), and everything listed under audits 2 and 3.
 
+### Improvements (0.6.1)
+
+- Last good result: the expired cache row under the same key (name, pin, identifiers), so a changed match never brings back the wrong series. `finish()` keeps the rows of this run's series past `CACHE_DAYS`; other expired rows are still deleted, so the cache can't grow. The abort rules (5 in a row, all failed) are unchanged.
+- Unmatched list entries: `Config.typed` keeps the names as typed per source; compared with every series of the run, ignored ones included. Book IDs would need a lookup each, so they aren't checked.
+
 Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
 
 ## Improvements (0.6.0)

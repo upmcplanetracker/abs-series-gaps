@@ -121,6 +121,8 @@ Ignores and pins can also live in plain text files in the config folder (`/confi
 
 Every `[CHECK]` prints the exact line to add. `--review` adds them for you.
 
+Series names in the lists (and in `PINS` and `IGNORE_SERIES`) that match no series of the run are named above the summary: `warning: pins.txt: no such series in your library: "Dnue"`. Usually a typo, a series that was renamed, or one in a library left out by `LIBRARIES`. Book IDs aren't checked.
+
 ## Review
 
 `--review` does one run, then goes through each `[CHECK]` and asks:
@@ -161,7 +163,7 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 | `[SOON]` | Has a future release date |
 | `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title (one book in parts, or a narrator in the title field) |
 | `[FORMAT]` | You own it, but not in a format named in `WANT_FORMATS` ([Formats](#formats)) |
-| `[ERROR]` | Lookup failed for this series |
+| `[ERROR]` | Lookup failed for this series. If an earlier result is cached, its findings follow with the date they are from; the series counts as failed, not complete. Not after you changed its books or its pin: then the old match may be wrong |
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
 

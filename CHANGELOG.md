@@ -4,6 +4,11 @@ Release notes for each tag are taken from the matching section below.
 
 ## 0.6.1
 
+New:
+
+- A series whose lookup fails keeps its last result in the report, below the `[ERROR]` line and with its date. Before, its missing books dropped out until a lookup worked. Applies as long as the books you own in it and its pin are unchanged.
+- Entries in `pins.txt`, `ignore-series.txt`, `PINS` and `IGNORE_SERIES` that match no series in your library are listed above the summary; a typo had no effect and no message.
+
 Fixes from a fourth pass over everything the tool reads and writes (plan.md, boundary audit 4). `cache.db` gets one more table, added in place.
 
 - A title or series with the word "Bearer" lost its next word to the credential filter (`Standard Bearer [redacted] 50902`), in the report, in notifications and in the line to paste into `pins.txt`. If you pinned such a series from a `[CHECK]` hint, check the line.
