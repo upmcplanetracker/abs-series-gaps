@@ -20,6 +20,9 @@ ROW_LIMIT = 100
 # Hasura answers a bad, expired or under-scoped key with HTTP 200 and one of these codes.
 AUTH_CODES = {"invalid-jwt", "invalid-headers", "access-denied"}
 
+# The cheapest query: tells whether the service and the key work.
+ME = "query Me { me { username } }"
+
 EDITIONS = """
 query Editions($where: editions_bool_exp!) {
   editions(where: $where, limit: 100) {
@@ -111,6 +114,10 @@ class Hardcover:
             raise ApiError(f"Hardcover query failed: {errors or reply}", status)
         return reply["data"]
 
+    def ping(self):
+        """Raise ApiError if Hardcover does not answer or rejects the key."""
+        self.query(ME, {})
+
     def _rows(self, query, variables, field):
         """The list in `field` of the reply.
 
@@ -167,7 +174,8 @@ class Hardcover:
         if not rows:
             return None
         books = []
-        for row in rows[0].get("book_series") or []:
+        # Missing or null is a broken reply too: as "numbers none of its books" it would be cached.
+        for row in expect(rows[0].get("book_series"), list, "Hardcover 'book_series'"):
             book = row.get("book") if isinstance(row, dict) else None
             # Deleted books come back as null; unnumbered ones have no position. Without an
             # integer ID a book can't be matched, ignored or remembered as seen (a NULL

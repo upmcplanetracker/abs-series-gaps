@@ -10,7 +10,7 @@ from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, confirm, find_format_gaps, find_missing, resolve
 from .models import CatalogBook
-from .text import normalize, title_key
+from .text import normalize, series_key, title_key
 
 # Errors that are about the credentials or quota, not the series: stop the run.
 FATAL_STATUS = (401, 403, 429)
@@ -285,6 +285,8 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     report.show_sources = len({b.source for s in todo for b in s.books if b.source}) > 1
     tracker = Progress(len(todo), clock)
     checked = complete = with_missing = missing = soon = formats = review = failed = in_a_row = 0
+    # Failures since Hardcover last answered; in_a_row starts over at every cached series.
+    unanswered = 0
     for series in todo:
         if beat:
             beat()
@@ -302,6 +304,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                     f"             fix the series or titles in ABS, or {_hide(series)}",
                 ])
                 continue
+            requests = client.requests
             try:
                 found = _lookup(series, config, client, store)
             except ApiError as err:
@@ -315,11 +318,24 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             if problem:
                 failed += 1
                 in_a_row += 1
+                unanswered += 1
+                store.lookup_failed(series_key(series.name))
                 report.block(series, [f"   [ERROR]   lookup failed: {problem}"])
                 if in_a_row >= MAX_FAILURES_IN_A_ROW:
                     raise ApiError(f"stopping: {in_a_row} lookups in a row failed")
+                if unanswered >= MAX_FAILURES_IN_A_ROW:
+                    # Cached series in between: an outage, or a few series that always fail?
+                    # The second must not stop every run.
+                    try:
+                        client.ping()
+                    except ApiError as err:
+                        raise ApiError(f"stopping: {unanswered} lookups in a row failed; {err}", err.status) from None
+                    unanswered = 0
                 continue
             in_a_row = 0
+            if client.requests > requests:
+                unanswered = 0
+            known = store.lookup_worked(series_key(series.name))
 
             if found is None:
                 review += 1
@@ -376,7 +392,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
 
             lines = []
             for book in released:
-                new = store.mark_gap(book.id)
+                new = store.mark_gap(book.id) and not known
                 lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
                 if outcome is not None:
                     outcome.add(series, book, "missing", new)

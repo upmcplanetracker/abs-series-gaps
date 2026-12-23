@@ -50,6 +50,9 @@ class Store:
             self._db.execute("CREATE TABLE IF NOT EXISTS runs (at REAL)")
             # The sources the last complete run read ("abs", "calibre:/calibre").
             self._db.execute("CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY)")
+            # Series whose lookup failed in a run without NEW markers: their gaps are not recorded
+            # yet, and are no news when the lookup works.
+            self._db.execute("CREATE TABLE IF NOT EXISTS unchecked (series TEXT PRIMARY KEY)")
             # Notifications of complete runs not yet delivered to every target (see Outbox).
             self._db.execute("CREATE TABLE IF NOT EXISTS outbox "
                              "(id INTEGER PRIMARY KEY, message TEXT, targets TEXT, attempts INTEGER, at REAL)")
@@ -63,7 +66,7 @@ class Store:
         except sqlite3.Error:
             self._db.close()
             raise
-        self._new = []
+        self._new, self._failed, self._checked = [], set(), set()
 
     @classmethod
     def open(cls, path, max_age_days, warn=print):
@@ -144,6 +147,21 @@ class Store:
             self._db.execute("REPLACE INTO cache VALUES (?, ?, ?)", (key, self._clock(), text))
         return decode(json.loads(text))
 
+    def _unchecked(self, series):
+        return self._db.execute("SELECT 1 FROM unchecked WHERE series = ?", (series,)).fetchone() is not None
+
+    def lookup_failed(self, series):
+        """Remember a series key whose gaps this run could not find, if they were never recorded."""
+        if self.first_run or self._unchecked(series):
+            self._failed.add(series)
+
+    def lookup_worked(self, series):
+        """True if its gaps count as already known: the runs so far never got to check this series."""
+        known = self._unchecked(series)
+        if known:
+            self._checked.add(series)
+        return known
+
     def mark_gap(self, book_id):
         """Record a gap; True if it was not seen on an earlier run."""
         seen = self._db.execute("SELECT 1 FROM gaps WHERE book_id = ?", (book_id,)).fetchone()
@@ -166,6 +184,8 @@ class Store:
         now = self._clock()
         with self._db:
             self._db.executemany("INSERT OR IGNORE INTO gaps VALUES (?)", self._new)
+            self._db.executemany("DELETE FROM unchecked WHERE series = ?", [(s,) for s in self._checked])
+            self._db.executemany("INSERT OR IGNORE INTO unchecked VALUES (?)", [(s,) for s in self._failed])
             self._db.execute("INSERT INTO runs VALUES (?)", (now,))
             self._db.execute("DELETE FROM cache WHERE at <= ? OR at > ?", (now - self._max_age, now))
             if sources:

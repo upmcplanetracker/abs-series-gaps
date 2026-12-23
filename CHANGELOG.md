@@ -2,6 +2,20 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.1
+
+Fixes from a fourth pass over everything the tool reads and writes (plan.md, boundary audit 4). `cache.db` gets one more table, added in place.
+
+- A title or series with the word "Bearer" lost its next word to the credential filter (`Standard Bearer [redacted] 50902`), in the report, in notifications and in the line to paste into `pins.txt`. If you pinned such a series from a `[CHECK]` hint, check the line.
+- An outage of Hardcover is recognized when some series are still cached. Before, the run went through every other series, minutes each, then replaced the report with one full of `[ERROR]`.
+- A series whose lookup failed in the very first run no longer shows (and notifies) all its missing books as `NEW` in the second.
+- A long ntfy message (over 4,096 bytes) is shortened instead of turned into an attachment or refused.
+- A Hardcover series that arrives without its book list is an `[ERROR]` that is retried, instead of "numbers none of its books" cached for `CACHE_DAYS`.
+- A Calibre path that isn't valid UTF-8 works; before, every run failed.
+- An error page with a changing request ID no longer sends a failure notification at every restart.
+- The health check no longer calls a dead service healthy after the clock was set back.
+- A server that keeps a reply trickling can't hang a run: 10 minutes at most per reply. `Retry-After: 0` no longer uses up all retries at once.
+
 ## 0.6.0
 
 New:

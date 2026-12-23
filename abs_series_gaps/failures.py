@@ -17,8 +17,8 @@ REPEAT_AFTER = 23 * 3600
 
 
 def _key(text):
-    """Hash of the text without its numbers (times, request IDs); the file never holds the text itself."""
-    return hashlib.sha256(re.sub(r"\d+", "", text).encode()).hexdigest()
+    """Hash of the text without words holding a digit (times, request IDs); the file never holds the text itself."""
+    return hashlib.sha256(re.sub(r"\w*\d\w*", "", text).encode(errors="backslashreplace")).hexdigest()
 
 
 def _load(directory, now):

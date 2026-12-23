@@ -105,6 +105,25 @@ Not changed:
 - ABS items whose files are missing on disk (`isMissing`) count as owned: when a disk isn't mounted ABS marks everything missing, so not counting them would flood the report.
 - A configuration error still ends the service, also when a list file is mid-edit; the restart policy brings it back.
 
+## Boundary audit 4 (0.6.1)
+
+Fourth pass. Each row was reproduced with a failing test first (`tests/test_audit4.py`).
+
+| # | Boundary | Input / event | Before | Effect | Fix |
+|---|---|---|---|---|---|
+| 52 | Report / list files | Title or series with "Bearer" (`Standard Bearer`, `The Bearer of ...`) | Next word masked as a credential, also in `report.json`, notifications and the `pins.txt` line to paste | loss | Only 8+ token characters with a letter and a digit are masked by shape |
+| 53 | Hardcover | Outage while part of the cache is still fresh (normal since 0.6.0 spreads expiry) | Every cached series reset "5 in a row": each uncached one ran into its retries (minutes each), then the run counted as complete and replaced the report with `[ERROR]`s | loss + dup | Failures also counted across cached series; after 5, one cheap query decides: no answer aborts, an answer goes on |
+| 54 | Env / file I/O | Calibre path that isn't UTF-8; half of a surrogate pair in a title | Every run aborted by an encode error | crash loop | Path passed as bytes; such characters written as escapes |
+| 55 | Notify | ntfy message over 4,096 bytes (10 long or non-Latin titles) | Sent as an attachment, or refused until dropped after 3 days | loss | Cut at a line end with a note |
+| 56 | Hardcover | `book_series` missing or null (38 covered the outer lists only) | Cached as "numbers none of its books" for `CACHE_DAYS` | loss | `ApiError`: not cached |
+| 57 | Notify / restart | Error page with a hexadecimal request ID (Cloudflare Ray ID) | A new failure at every restart: 33 didn't apply | dup | Whole words holding a digit ignored when comparing |
+| 58 | SQLite | Lookup fails in a first run (or the first with a new source), works in the next | All its books `NEW` and notified | dup | Table `unchecked`; such a series has no `NEW` the first time it is checked |
+| 59 | Clock | Clock set back after `.alive` was touched | A dead loop stays "healthy" until the clock catches up | missed failure | More than 5 minutes ahead is unhealthy; a live loop touches it again within the hour |
+| 60 | HTTP | Reply that trickles or never ends | Socket timeout never fires: run hangs, or memory fills | hang / crash | 10 minutes and 256 MB per reply |
+| 61 | HTTP | `Retry-After: 0` | All retries used within a second, run aborted | dup | Never shorter than the normal backoff |
+
+Not changed: a notification sent twice after a stop between delivery and the record of it (at-least-once), and everything listed under audits 2 and 3.
+
 Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
 
 ## Improvements (0.6.0)
