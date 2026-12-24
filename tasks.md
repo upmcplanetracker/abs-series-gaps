@@ -23,7 +23,9 @@
 - [x] 0.5.1 Boundary audit 2 fixes 22-32 (see plan.md) with tests, docs
 - [x] 0.6.0 Boundary audit 3 fixes 33-51 (see plan.md) with tests, docs
 - [x] 0.6.0 released (as v0.5.5)
-- [ ] Tag v0.6.1 after merge (owner): release notes come from the CHANGELOG.md section with the tag's name
+- [x] 0.6.1 released
+- [x] 0.6.2 Mask error replies before cutting them, actions pinned by commit, with tests, docs
+- [ ] Tag v0.6.2 after merge (owner): release notes come from the CHANGELOG.md section with the tag's name
 - [x] 0.6.0 Retries, spread cache expiry, report.json, WANT_FORMATS, with tests, docs
 - [x] 0.6.1 Boundary audit 4 fixes 52-61 (see plan.md) with tests, docs
 - [x] 0.6.1 Last good result for failed lookups, warnings for list entries that match nothing, with tests, docs

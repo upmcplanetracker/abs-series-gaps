@@ -2,6 +2,13 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.2
+
+Security:
+
+- An error reply that quotes a key is masked before it is shortened. Before, a key that sat right where the message was cut off could show its first characters in the log and in the failure notification.
+- The GitHub Actions that build, sign and publish the image are pinned to exact commits, so a moved tag can't change what they run.
+
 ## 0.6.1
 
 New:
