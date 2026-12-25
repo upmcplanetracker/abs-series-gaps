@@ -4,10 +4,37 @@ import re
 import unicodedata
 
 
+# Invisible characters that spell words in some scripts and join emoji.
+_JOINERS = "\u200c\u200d"
+
+
+def one_line(text):
+    """`text` as harmless text on one line.
+
+    Titles come from Hardcover, where anyone can edit them, and go to the log,
+    the report and notifications. A line break could fake a line of the report,
+    a terminal escape clear or rewrite the screen, and a direction mark reverse
+    what follows it.
+    """
+    if text.isprintable():
+        return text
+    out = []
+    for char in text:
+        kind = unicodedata.category(char)
+        if kind in ("Cc", "Zl", "Zp", "Cs"):  # control, line and paragraph separators, half a character
+            out.append(" ")
+        elif kind != "Cf" or char in _JOINERS:
+            out.append(char)
+    return "".join(out).strip()
+
+
 def as_text(value):
-    """`value` if it is a string, a number as its digits, else "" (one odd API field must not stop a run)."""
+    """`value` on one line if it is a string, a number as its digits, else "".
+
+    One odd API field must not stop a run.
+    """
     if isinstance(value, str):
-        return value
+        return one_line(value)
     return str(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else ""
 
 
