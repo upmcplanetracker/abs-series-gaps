@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.4
+
+Fixes:
+
+- A Calibre book in a less common audio format, such as Audible's AAX, OGA, AIFF or MKA, counted as an ebook. Every type Audiobookshelf plays is now an audiobook here as well.
+
 ## 0.6.3
 
 Security:

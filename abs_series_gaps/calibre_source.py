@@ -11,7 +11,10 @@ from .store import is_busy
 from .text import as_text, clean_series_name, clean_title
 
 # File formats Calibre may hold that are audiobooks; everything else counts as an ebook.
-AUDIO = {"M4B", "M4A", "MP3", "AAC", "OGG", "OPUS", "FLAC", "WAV", "WMA"}
+# What Audiobookshelf plays, then Audible's own and a few older or rarer ones.
+AUDIO = frozenset(
+    "M4B MP3 M4A FLAC OPUS OGG OGA MP4 AAC WMA AIFF AIF WAV WEBM WEBMA MKA AWB CAF MPG MPEG "
+    "AA AAX AAXC AMR APE M4P WEBA WV".split())
 ASIN_TYPES = ("amazon", "asin", "mobi-asin")
 BUSY_MS = 10_000
 

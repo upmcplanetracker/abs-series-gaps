@@ -30,4 +30,6 @@
 - [x] 0.6.1 Boundary audit 4 fixes 52-61 (see plan.md) with tests, docs
 - [x] 0.6.1 Last good result for failed lookups, warnings for list entries that match nothing, with tests, docs
 - [x] 0.6.3 Text from outside is one harmless line (`text.one_line`), slugs quoted in links, with tests
-- [ ] Tag v0.6.3 after merge (owner)
+- [x] 0.6.3 released
+- [x] 0.6.4 More audio formats for Calibre books, with a test
+- [ ] Tag v0.6.4 after merge (owner)
