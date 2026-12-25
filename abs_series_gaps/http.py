@@ -104,6 +104,8 @@ DEBUG = False
 DEBUG_LIMIT = 4000
 # Error messages are cut here: some quote a whole reply, and go into notifications.
 ERROR_LIMIT = 1000
+# Read from an error response, of which the message shows only the start.
+ERROR_BODY_BYTES = 4096
 
 
 # The socket timeout only limits the wait for the next bytes: a reply that keeps
@@ -132,10 +134,14 @@ class ApiError(Exception):
         self.status = status
 
 
-def _error_body(err):
-    """Up to 300 bytes of an error response, which is then closed; the read itself may fail."""
+def error_body(err, limit=300):
+    """Up to `limit` characters of an error response, redacted; the response is then closed.
+
+    Redacted before it is cut: the start of a key at the cut would match no pattern.
+    The read itself may fail.
+    """
     try:
-        return err.read(300).decode(errors="replace") if err.fp else ""
+        return redact(err.read(ERROR_BODY_BYTES).decode(errors="replace"))[:limit] if err.fp else ""
     except TRANSIENT:
         return ""
     finally:
@@ -182,7 +188,7 @@ def request_json(url, token, body=None, retries=3, timeout=45, sleep=time.sleep)
                 return json.loads(raw)
         except urllib.error.HTTPError as err:
             # The body names the problem, e.g. which Hardcover scope is missing.
-            detail = _error_body(err)
+            detail = error_body(err)
             _debug(f"<- {err.code} {detail}")
             error = ApiError(f"HTTP {err.code} from {url} {detail}".rstrip() + redirect_hint(err), err.code)
             if err.code == 429:

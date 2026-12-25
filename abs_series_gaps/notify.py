@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from . import __version__
 from . import redact as redact_module
-from .http import TRANSIENT, USER_AGENT, check_url, header_safe, redirect_hint
+from .http import TRANSIENT, USER_AGENT, check_url, error_body, header_safe, redirect_hint
 
 NAME = "abs-series-gaps"
 # Books listed in one message; the rest are counted ("and 7 more in report.txt").
@@ -168,13 +168,7 @@ def _post(target, message, sleep):
                 reply.read()
                 return
         except urllib.error.HTTPError as err:
-            try:
-                detail = err.read(200).decode(errors="replace").strip() if err.fp else ""
-            except TRANSIENT:
-                detail = ""
-            finally:
-                err.close()
-            error = f"HTTP {err.code} {detail}".rstrip() + redirect_hint(err)
+            error = f"HTTP {err.code} {error_body(err, 200).strip()}".rstrip() + redirect_hint(err)
             if err.code < 500 and err.code != 429:
                 break
         except TRANSIENT as err:

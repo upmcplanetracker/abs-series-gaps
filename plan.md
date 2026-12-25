@@ -131,6 +131,12 @@ Not changed: a notification sent twice after a stop between delivery and the rec
 
 Rust: not worth it. A run spends its time waiting on Hardcover's 60 requests/minute; the image has no Python dependencies to shed. It would mean rewriting about 3,000 lines and re-proving the matching rules, to save image size and part of roughly 25 MB of idle memory.
 
+## Security check (0.6.2)
+
+- History (every commit and pull request branch): no real credentials, only made-up ones in tests.
+- `http.error_body`: error replies were cut to 300 (notifications: 200) bytes and then masked. The start of a key at the cut matched no pattern. Now up to 4 KB are read, masked, then cut.
+- Workflow actions pinned by commit; Dependabot keeps them current.
+
 ## Improvements (0.6.0)
 
 - Retry: `RETRY` in `__main__.py` (15 min, 1 h, 4 h, each capped at the interval), then the normal interval, then the cycle starts over. Only incomplete runs: exit status 1 also means "complete, some lookups failed", and repeating that would drop its `NEW` markers. Told apart by the last run recorded in `cache.db`, which also catches a one-off run that completes during the wait.
