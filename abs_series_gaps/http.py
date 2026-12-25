@@ -10,6 +10,7 @@ import urllib.request
 
 from . import __version__
 from . import redact as redact_module
+from .text import one_line
 
 HOMEPAGE = "https://github.com/upmcplanetracker/abs-series-gaps"
 # Identifies the project to Hardcover and ABS, with a way to reach it.
@@ -129,7 +130,7 @@ class ApiError(Exception):
 
     def __init__(self, message, status=None):
         # Error bodies are echoed into the log; they must not carry credentials.
-        message = redact_module.redact(message)
+        message = one_line(redact_module.redact(message))
         super().__init__(message if len(message) <= ERROR_LIMIT else message[:ERROR_LIMIT] + " ...")
         self.status = status
 
@@ -141,7 +142,7 @@ def error_body(err, limit=300):
     The read itself may fail.
     """
     try:
-        return redact(err.read(ERROR_BODY_BYTES).decode(errors="replace"))[:limit] if err.fp else ""
+        return one_line(redact(err.read(ERROR_BODY_BYTES).decode(errors="replace")))[:limit] if err.fp else ""
     except TRANSIENT:
         return ""
     finally:

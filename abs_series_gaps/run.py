@@ -10,7 +10,7 @@ from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, confirm, find_format_gaps, find_missing, resolve
 from .models import CatalogBook
-from .text import normalize, series_key, title_key
+from .text import as_text, normalize, series_key, title_key
 
 # Errors that are about the credentials or quota, not the series: stop the run.
 FATAL_STATUS = (401, 403, 429)
@@ -132,8 +132,9 @@ def _decode(data):
     if data is None:
         return None
     match = Match(data["id"], data["confident"], data["how"], frozenset(data["owned_ids"]))
-    return Found(match, data["name"], data["slug"], data["author"],
-                 [CatalogBook(**b) for b in data["books"]])
+    # as_text: entries cached before 0.6.3 hold the text as it came.
+    books = [CatalogBook(**{**b, "title": as_text(b["title"]), "slug": as_text(b["slug"])}) for b in data["books"]]
+    return Found(match, as_text(data["name"]), as_text(data["slug"]), as_text(data["author"]), books)
 
 
 def _lookup(series, config, client, store):

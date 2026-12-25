@@ -4,6 +4,7 @@ import datetime
 import math
 import re
 import time
+import urllib.parse
 
 from .http import ApiError, expect, request_json
 from .models import CatalogBook
@@ -201,9 +202,9 @@ class Hardcover:
 
 def book_url(slug):
     """Hardcover page for a book, or "" without a slug."""
-    return f"{SITE}/books/{slug}" if slug else ""
+    return f"{SITE}/books/{urllib.parse.quote(slug, safe='')}" if slug else ""
 
 
 def series_url(slug):
     """Hardcover page for a series, or "" without a slug."""
-    return f"{SITE}/series/{slug}" if slug else ""
+    return f"{SITE}/series/{urllib.parse.quote(slug, safe='')}" if slug else ""

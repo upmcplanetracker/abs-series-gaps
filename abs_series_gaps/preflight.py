@@ -51,7 +51,7 @@ def check(config, client, get=None):
                              f"create a new key in Hardcover account settings > API. Detail: {err}") from None
         raise
     users = reply.get("me") if isinstance(reply.get("me"), list) else []
-    name = users[0].get("username", "?") if users and isinstance(users[0], dict) else "?"
+    name = as_text(users[0].get("username")) or "?" if users and isinstance(users[0], dict) else "?"
     lines.append(f"Hardcover: key OK (user {name})")
     return lines + _totals(config, get, calibre)
 
@@ -124,7 +124,7 @@ def _abs(config, get):
             raise KeyProblem(f"Audiobookshelf rejected ABS_API_KEY (HTTP {err.status}); "
                              "create a new key in Settings > API Keys") from None
         raise
-    user = me.get("username", "?") if isinstance(me, dict) else "?"
+    user = as_text(me.get("username")) or "?" if isinstance(me, dict) else "?"
     lines.append(f"Audiobookshelf {version or '(version unknown)'} at {config.abs_url}: key OK (user {user})")
     parsed = _version(version)
     if parsed and parsed < MIN_ABS:

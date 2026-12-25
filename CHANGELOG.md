@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.3
+
+Security:
+
+- Text from Hardcover, Audiobookshelf and Calibre is reduced to one harmless line. Anyone can edit titles on Hardcover, and one with a line break or terminal codes could fake lines of the report, clear or rewrite the terminal that shows the log, and put the same into notifications.
+
 ## 0.6.2
 
 Security:

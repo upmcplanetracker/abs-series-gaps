@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .models import OwnedBook, Series
 from .store import is_busy
-from .text import clean_series_name, clean_title
+from .text import as_text, clean_series_name, clean_title
 
 # File formats Calibre may hold that are audiobooks; everything else counts as an ebook.
 AUDIO = {"M4B", "M4A", "MP3", "AAC", "OGG", "OPUS", "FLAC", "WAV", "WMA"}
@@ -110,7 +110,7 @@ def read(path):
         for book, name in db.execute("""
             SELECT l.book, a.name FROM books_authors_link l JOIN authors a ON a.id = l.author ORDER BY l.id
         """):
-            authors.setdefault(book, []).append(name.replace("|", ","))
+            authors.setdefault(book, []).append(as_text(name).replace("|", ","))
         for book, fmt in db.execute("SELECT book, format FROM data"):
             files.setdefault(book, []).append(fmt or "")
         for book, kind, value in db.execute("SELECT book, type, val FROM identifiers"):
@@ -127,8 +127,9 @@ def read(path):
     for book_id, title, index, name in rows:
         if not files.get(book_id):
             continue
+        name = as_text(name)
         author = ", ".join(authors.get(book_id, []))
-        clean, number = clean_title(title or "", author.split(",")[0].strip())
+        clean, number = clean_title(as_text(title), author.split(",")[0].strip())
         book = OwnedBook(
             title=clean,
             sequence=_sequence(index) or number,
