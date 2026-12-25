@@ -1321,6 +1321,12 @@ class CalibreTests(unittest.TestCase):
         self.assertEqual(lines[2], "Hardcover: key OK (user reader)")
         self.assertEqual(cli.active_sources(conf), {"abs"})  # what the run then reads
 
+    def test_calibre_formats(self):
+        for name in ("M4B", "mp3", "AAX", "oga", "AIFF", "MKA"):
+            self.assertEqual(calibre_source._formats([name]), frozenset({"audio"}), name)
+        for name in ("EPUB", "azw3", "PDF", "CBZ", "KFX"):
+            self.assertEqual(calibre_source._formats([name]), frozenset({"ebook"}), name)
+
     def test_abs_formats(self):
         self.assertEqual(abs_source.formats({"numAudioFiles": 1}), frozenset({"audio"}))
         self.assertEqual(abs_source.formats({"numAudioFiles": 0, "ebookFormat": "epub"}),
