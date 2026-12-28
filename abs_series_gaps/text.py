@@ -61,10 +61,16 @@ def series_key(value):
     return key
 
 
+def title_parts(value):
+    """(title, subtitle) as normalized keys, without bracketed edition notes; "" if there is no subtitle."""
+    value = re.sub(r"[\(\[].*?[\)\]]", " ", value or "")
+    title, _, subtitle = value.partition(":")
+    return normalize(title), normalize(subtitle)
+
+
 def title_key(value):
     """Normalized title without subtitle or bracketed edition notes."""
-    value = re.sub(r"[\(\[].*?[\)\]]", " ", value or "")
-    return normalize(value.split(":")[0])
+    return title_parts(value)[0]
 
 
 # Edition notes ABS often carries in a series name; they are not part of it.

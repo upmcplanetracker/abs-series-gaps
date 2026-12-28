@@ -10,7 +10,7 @@ Images are published for `linux/amd64` and `linux/arm64`, signed with cosign, wi
 Verify an image (optional):
 
 ```bash
-cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:0.5.0 \
+cosign verify ghcr.io/upmcplanetracker/abs-series-gaps:latest \
   --certificate-identity-regexp '^https://github.com/upmcplanetracker/abs-series-gaps/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -161,7 +161,7 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 |---|---|
 | `[MISSING]` | Released and not in your library; `NEW` at the end = first seen this run |
 | `[SOON]` | Has a future release date |
-| `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title (one book in parts, or a narrator in the title field) |
+| `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title, apart from "Part 1" and the like (one book in parts, or a narrator in the title field) |
 | `[FORMAT]` | You own it, but not in a format named in `WANT_FORMATS` ([Formats](#formats)) |
 | `[ERROR]` | Lookup failed for this series. If an earlier result is cached, its findings follow with the date they are from; the series counts as failed, not complete. Not after you changed its books or its pin: then the old match may be wrong |
 
@@ -228,14 +228,14 @@ Both sources merged: 112 series to check
 - An unreachable service is a normal failed run (exit 1), retried after 15 minutes; the message says to check `ABS_URL` and the port.
 - After a restart, loop mode checks the keys at once, even when the next run is hours away.
 - Audiobookshelf older than 2.26.0 gets a warning.
-- `--check` runs only this test, without a run or touching the cache: `podman exec abs-series-gaps python -m abs_series_gaps --check` (exit 0 ok, 1 unreachable, 2 key rejected).
+- `--check` runs only this test, without a run or touching the cache: `podman exec systemd-abs-series-gaps python -m abs_series_gaps --check` (exit 0 ok, 1 unreachable, 2 key rejected).
 
 ## Health check
 
 The loop touches `.alive` in the config folder when it starts, before each series and before each hour of waiting. `python -m abs_series_gaps --health` exits `0` if that happened in the last 2 hours and `1` if not, so a hung or dead loop is reported as unhealthy, not just "running".
 
 - The image has a `HEALTHCHECK` (every 5 minutes) for Docker and Unraid; the Quadlet (`HealthCmd=`) and both compose files set the same check.
-- Status: `docker ps` / `podman ps` (`healthy` / `unhealthy`), or `podman healthcheck run abs-series-gaps`.
+- Status: `docker ps` / `podman ps` (`healthy` / `unhealthy`), or `podman healthcheck run systemd-abs-series-gaps`. (Without `ContainerName=`, Quadlet names the container `systemd-abs-series-gaps`.)
 - To restart an unhealthy container automatically, uncomment `HealthOnFailure=kill` in the Quadlet; `Restart=on-failure` then starts it again.
 - Right after the container starts there is no `.alive` yet; the 2-minute start period covers that. It also stays unhealthy if the config folder is not writable, which breaks runs anyway.
 
@@ -284,6 +284,7 @@ podman exec -e DEBUG=true systemd-abs-series-gaps python -m abs_series_gaps --fr
 - A series found by name that contains none of your books that Hardcover identified (by ASIN/ISBN) is reported for review instead, suggesting the series those books are actually in.
 - A series is identified by the ASIN/ISBN of your books, then exact name plus author, then search plus author.
 - A book counts as owned if its Hardcover ID, series number or title matches. Audio or ebook both count.
+- A subtitle that only one side has is ignored (*Idoru* is *Idoru: A Novel*). If both have one and they differ, the part before the colon may be a franchise (*Star Wars: Heir to the Empire*, *Star Wars: Dark Force Rising*), so it only counts when no other book shares it.
 - Series with the same name in different libraries are merged.
 - Books without a release date, omnibuses and unnumbered entries are never reported.
 - If you own a book with the series' own name that Hardcover doesn't list in it (e.g. *Four Past Midnight*), it is reported as a likely collection instead of listing every part as missing.

@@ -2,6 +2,15 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.5
+
+Fixes:
+
+- **Series whose titles start with a franchise name hid their missing books.** Only the part before the colon was compared, so owning *Star Wars: Heir to the Empire* counted as owning every *Star Wars: ...* in the series, and it was reported complete. With two or more owned, the series was reported as one book in parts. Subtitles are compared now. Expect new `[MISSING]` lines for series like these, marked `NEW`.
+- A series named like its books (*Halo: The Flood* in *Halo*): a book without a number in your library was reported as missing although its full title matched.
+
+Unraid: the template has `NOTIFY_ERRORS` and `APPRISE_TAG`.
+
 ## 0.6.4
 
 Fixes:
