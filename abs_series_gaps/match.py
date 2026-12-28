@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .models import Series
-from .text import normalize, series_key, title_key, words_within
+from .text import normalize, series_key, title_key, title_parts, words_within
 
 
 @dataclass
@@ -137,20 +137,43 @@ def owned_positions(series):
     return positions
 
 
-def owned_titles(series):
-    """Title keys of owned books.
+def owned_by_title(series, catalog):
+    """IDs of the catalog books whose title an owned book has.
 
-    "Saga: Book One" reduces to "saga", the series name, and would hide every
-    title, so such keys are dropped; a title that IS the series name
-    ("Mr. Penumbra's 24-Hour Bookstore") is kept.
+    A subtitle on one side only doesn't count ("Idoru" is "Idoru: A Novel").
+    With two different ones, what is before the colon can be the name of a
+    franchise ("Star Wars: Heir to the Empire", "Star Wars: Dark Force Rising"),
+    and one book would stand for all of them. Such a pair only counts if no
+    other book on either side has the name, it isn't the series' own ("Saga:
+    Book One"), and the owned book's number doesn't say it is another one.
     """
     name = series_key(series.name)
-    titles = set()
-    for book in series.books:
-        key = title_key(book.title)
-        if key and not (series_key(key) == name and normalize(book.title) != key):
-            titles.add(key)
-    return titles
+    owned = [(book, *title_parts(book.title)) for book in series.books]
+    listed = [(book, *title_parts(book.title)) for book in catalog]
+    found = set()
+    for book, title, subtitle in owned:
+        if not title:
+            continue
+        same = [(b.id, s) for b, t, s in listed if t == title]
+        if subtitle and (exact := {i for i, s in same if s == subtitle}):
+            found |= exact
+            continue
+        if subtitle and series_key(title) == name:
+            continue
+        close = {i for i, s in same if not s or not subtitle}
+        if len(close) > 1 and series_key(title) == name:
+            # "Saga" is not every "Saga: Volume N".
+            close = {i for i, s in same if not s}
+        if close or not subtitle:
+            found |= close
+            continue
+        shared = len({s for _, t, s in owned if t == title}) > 1
+        if len(same) != 1 or shared:
+            continue
+        numbers = owned_positions(Series(series.name, [book]))
+        if not any(b.position in numbers and b.id != same[0][0] for b in catalog):
+            found.add(same[0][0])
+    return found
 
 
 def collection_book(series, catalog):
@@ -175,12 +198,12 @@ def _counts(book, include_fractional):
 def find_missing(series, catalog, owned_ids, today, include_fractional=False):
     """Split unowned catalog entries into (released, upcoming)."""
     positions = owned_positions(series)
-    titles = owned_titles(series)
+    titled = owned_by_title(series, catalog)
     released, upcoming = [], []
     for book in catalog:
         if not _counts(book, include_fractional):
             continue
-        if book.id in owned_ids or book.position in positions or title_key(book.title) in titles:
+        if book.id in owned_ids or book.position in positions or book.id in titled:
             continue
         if book.release_date and book.release_date <= today:
             released.append(book)
@@ -203,8 +226,8 @@ def find_format_gaps(series, catalog, owned_ids, wanted, include_fractional=Fals
         found = set()
         for copy in copies:
             alone = Series(series.name, [copy])
-            positions, titles = owned_positions(alone), owned_titles(alone)
-            hits = {b.id for b in catalog if b.position in positions or title_key(b.title) in titles}
+            positions = owned_positions(alone)
+            hits = {b.id for b in catalog if b.position in positions} | owned_by_title(alone, catalog)
             found |= hits
             if not hits:
                 unplaced.add(kind)

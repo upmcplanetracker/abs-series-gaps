@@ -3,6 +3,7 @@
 import dataclasses
 import datetime
 import json
+import re
 import time
 
 from .config import list_line
@@ -10,7 +11,7 @@ from .hardcover import book_url, series_url
 from .http import ApiError
 from .match import Match, collection_book, confirm, find_format_gaps, find_missing, resolve
 from .models import CatalogBook
-from .text import as_text, normalize, series_key, title_key
+from .text import as_text, normalize, series_key, title_parts
 
 # Errors that are about the credentials or quota, not the series: stop the run.
 FATAL_STATUS = (401, 403, 429)
@@ -214,14 +215,22 @@ def _have(series, show_formats=False, show_sources=False):
     return f"   have{shared}: {', '.join(shown)}{more}" if shown else "   have: nothing listed"
 
 
+# "Part 2", "Disc One", "3": a subtitle that numbers a piece of a book instead of naming a book.
+_PIECE = re.compile(r"(part|pt|disc|disk|cd|vol|volume|side|tape|section|chapters?)\b|\d+$")
+
+
 def _split_book(series):
     """The one title shared by all of several items, or None.
 
     That is one book split into parts in ABS (or a title field holding a
-    narrator), not a series; looking it up would only produce noise.
+    narrator), not a series; looking it up would only produce noise. Subtitles
+    that name different books ("Star Wars: Heir to the Empire", "Star Wars:
+    Dark Force Rising") make it a series again.
     """
-    titles = {title_key(b.title) for b in series.books}
-    return series.books[0].title if len(series.books) > 1 and len(titles) == 1 else None
+    titles = [title_parts(b.title) for b in series.books]
+    names = {subtitle for _, subtitle in titles if subtitle and not _PIECE.match(subtitle)}
+    one = len(series.books) > 1 and len({title for title, _ in titles}) == 1 and len(names) < 2
+    return series.books[0].title if one else None
 
 
 def _book_line(tag, book, suffix=""):
