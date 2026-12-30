@@ -34,4 +34,6 @@
 - [x] 0.6.4 More audio formats for Calibre books, with a test
 - [x] Tag v0.6.4 after merge (owner)
 - [x] 0.6.5 Compare subtitles (franchise titles), Unraid template settings, container names in the docs
-- [ ] Tag v0.6.5 after merge (owner)
+- [x] Tag v0.6.5 after merge (owner)
+- [x] 0.6.6 Weekly Trivy scan
+- [ ] Tag v0.6.6 after merge (owner)

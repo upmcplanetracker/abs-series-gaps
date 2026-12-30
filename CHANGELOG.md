@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.6
+
+The app works as before.
+
+- A weekly Trivy scan of the dependencies and the image now runs on GitHub, so new vulnerabilities are noticed between releases.
+
 ## 0.6.5
 
 Fixes:
