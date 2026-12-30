@@ -456,6 +456,10 @@ class ReadableReportTests(unittest.TestCase):
             ("Ben H. Winters - Golden State", "Ben H. Winters", "Golden State"),
             ("Harry Potter (Full-Cast Editions)", "J.K. Rowling", "Harry Potter"),
             ("Spider-Man", "Stan Lee", "Spider-Man"),
+            ("Jane Smith-Jones - Spider-Man", "Jane Smith-Jones", "Spider-Man"),
+            ("Jane Smith-Jones-Sprawl[1-3]", "Jane Smith-Jones", "Sprawl"),
+            ("Jane Smith-Jones", "Jane Smith-Jones", "Jane Smith-Jones"),
+            ("Jane - Smith - Tales", "Jane Smith-Jones", "Jane - Smith - Tales"),
             ("Saga (Core)", "A", "Saga (Core)"),
         ]
         for raw, author, expected in cases:

@@ -206,7 +206,7 @@ class AbsReplyTests(unittest.TestCase):
             if url.endswith("/status"):
                 return {"serverVersion": 2}
             if url.endswith("/api/me"):
-                return {"username": "eric"}
+                return {"username": "jane"}
             if url.endswith("/api/libraries"):
                 return {"libraries": [{"id": "1", "name": 5, "mediaType": "book"}]}
             return []

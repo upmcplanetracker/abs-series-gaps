@@ -37,5 +37,5 @@
 - [x] Tag v0.6.5 after merge (owner)
 - [x] 0.6.6 Weekly Trivy scan
 - [x] Tag v0.6.6 after merge (owner)
-- [x] 0.6.7 Audit: docs against code, made-up names in the examples
+- [x] 0.6.7 Audit: author names with a hyphen in series names, made-up names in the examples
 - [ ] Tag v0.6.7 after merge (owner)
