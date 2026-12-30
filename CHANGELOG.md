@@ -2,6 +2,13 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.7
+
+- Series named after their folder ("Jane Smith-Jones - Spider-Man") lose the author's
+  name also when it has a hyphen. Before, the whole text was searched for on Hardcover,
+  so the series could end up as `[CHECK]`.
+- The examples in the docs use made-up user names.
+
 ## 0.6.6
 
 The app works as before.

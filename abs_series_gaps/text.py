@@ -86,14 +86,17 @@ def clean_series_name(name, author=""):
     "William Gibson-Sprawl[1-3]"                       -> "Sprawl"
     "Robert A. Heinlein-Juveniles-#6-The Rolling Stones" -> "Juveniles"
     "Harry Potter (Full-Cast Editions)"                 -> "Harry Potter"
+    "Jane Smith-Jones - Spider-Man"                     -> "Spider-Man"
     The author prefix is dropped only when it is this series' author.
     """
     cleaned = _EDITION.sub("", name or "")
     cleaned = re.sub(r"\s*\[[\d\s.,-]*\]\s*$", "", cleaned)        # [1-3]
     cleaned = re.sub(r"\s*-\s*#\s*[\d.]+\s*(-.*)?$", "", cleaned)  # -#6-Title
-    prefix, dash, rest = cleaned.partition("-")
-    if dash and rest.strip() and author and normalize(prefix) == normalize(author):
-        cleaned = rest
+    # Every hyphen, not only the first: the author's own name may hold one.
+    for dash in re.finditer("-", cleaned) if author else ():
+        if cleaned[dash.end():].strip() and normalize(cleaned[:dash.start()]) == normalize(author):
+            cleaned = cleaned[dash.end():]
+            break
     cleaned = cleaned.strip(" -")
     return cleaned or (name or "").strip()
 

@@ -325,12 +325,12 @@ class HttpTests(unittest.TestCase):
         self.assertFalse(any("SECRET-TOKEN" in line for line in logged))
 
     def test_debug_redacts_tokens_in_replies(self):
-        reply = '{"id":"u1","username":"rickined","token":"eyJhbGciOi.payload.sig","x":{"accessToken": "abc"}}'
+        reply = '{"id":"u1","username":"jane","token":"eyJhbGciOi.payload.sig","x":{"accessToken": "abc"}}'
         text = http.redact(reply)
         self.assertNotIn("eyJ", text)
         self.assertNotIn("abc", text)
         self.assertIn('"token":"[redacted]"', text)
-        self.assertIn('"username":"rickined"', text)
+        self.assertIn('"username":"jane"', text)
 
     def test_unreadable_error_body(self):
         error = urllib.error.HTTPError("u", 404, "gone", Message(), mock.Mock())
@@ -456,6 +456,10 @@ class ReadableReportTests(unittest.TestCase):
             ("Ben H. Winters - Golden State", "Ben H. Winters", "Golden State"),
             ("Harry Potter (Full-Cast Editions)", "J.K. Rowling", "Harry Potter"),
             ("Spider-Man", "Stan Lee", "Spider-Man"),
+            ("Jane Smith-Jones - Spider-Man", "Jane Smith-Jones", "Spider-Man"),
+            ("Jane Smith-Jones-Sprawl[1-3]", "Jane Smith-Jones", "Sprawl"),
+            ("Jane Smith-Jones", "Jane Smith-Jones", "Jane Smith-Jones"),
+            ("Jane - Smith - Tales", "Jane Smith-Jones", "Jane - Smith - Tales"),
             ("Saga (Core)", "A", "Saga (Core)"),
         ]
         for raw, author, expected in cases:
@@ -735,7 +739,7 @@ def fake_abs(url, token):
     if "/items?" in url:
         assert "limit=1&" in url  # limit=0 would return every item
         return {"results": [], "total": ABS_ITEMS[url.split("/")[-2]]}
-    return {"username": "eric"}
+    return {"username": "abs-gaps"}
 
 
 class PreflightTests(unittest.TestCase):
@@ -745,7 +749,7 @@ class PreflightTests(unittest.TestCase):
     def test_both_keys_ok(self):
         from abs_series_gaps import preflight
         lines = preflight.check(self.conf(), client(), get=fake_abs)
-        self.assertEqual(lines, ["Audiobookshelf 2.33.1 at http://abs: key OK (user eric)",
+        self.assertEqual(lines, ["Audiobookshelf 2.33.1 at http://abs: key OK (user abs-gaps)",
                                  "Hardcover: key OK (user reader)",
                                  "Libraries: 1,297 items in Audiobookshelf",
                                  "   Audiobookshelf / Audiobooks: 1,234 items",
@@ -773,7 +777,7 @@ class PreflightTests(unittest.TestCase):
     def test_old_abs_warns(self):
         from abs_series_gaps import preflight
         def old(url, token):
-            return {"serverVersion": "2.25.1"} if url.endswith("/status") else {"username": "eric"}
+            return {"serverVersion": "2.25.1"} if url.endswith("/status") else {"username": "abs-gaps"}
         self.assertIn("older than 2.26.0", preflight.check(self.conf(), client(), get=old)[1])
 
     def test_rejected_keys_are_key_problems(self):
@@ -892,14 +896,14 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(self.redact.redact(f"x {self.ABS_KEY} y"), "x [redacted] y")
 
     def test_credential_fields_jwts_and_bearer(self):
-        reply = ('{"username":"eric","token":"abc","accessToken":"def","refresh_token":"ghi",'
+        reply = ('{"username":"abs-gaps","token":"abc","accessToken":"def","refresh_token":"ghi",'
                  '"apiKey":"jkl","password":"s3cr3t-value-123","sessionId":"mno","nested":{"x":"'
                  + self.HC_KEY + '"},"note":"Authorization: Bearer opaque-123"}')
         text = self.redact.redact(reply)
         self.assertClean(text)
         for leaked in ('"abc"', '"def"', '"ghi"', '"jkl"', '"mno"', "opaque-123"):
             self.assertNotIn(leaked, text)
-        self.assertIn('"username":"eric"', text)
+        self.assertIn('"username":"abs-gaps"', text)
 
     def test_ordinary_text_is_untouched(self):
         line = "   [MISSING] #6 A Court of Splintered Harmony (2026-10-27) [430559]  https://hardcover.app/books/x"
@@ -1034,7 +1038,7 @@ class RunOnceTests(RunOnceBase):
     def test_run_logs_key_check(self):
         self.assertEqual(self.go(), 0)
         report = (self.dir / "report.txt").read_text()
-        self.assertIn("Audiobookshelf 2.33.1 at http://abs: key OK (user eric)", report)
+        self.assertIn("Audiobookshelf 2.33.1 at http://abs: key OK (user abs-gaps)", report)
         self.assertIn("Hardcover: key OK (user reader)", report)
 
     def test_check_option(self):
@@ -1316,7 +1320,7 @@ class CalibreTests(unittest.TestCase):
     def test_missing_calibre_with_abs_warns_and_keeps_going(self):
         conf = settings(CALIBRE_LIBRARY=str(self.dir / "gone"))
         lines = preflight_module.check(conf, client(), get=fake_abs)
-        self.assertEqual(lines[0], "Audiobookshelf 2.33.1 at http://abs: key OK (user eric)")
+        self.assertEqual(lines[0], "Audiobookshelf 2.33.1 at http://abs: key OK (user abs-gaps)")
         self.assertIn("skipping it", lines[1])
         self.assertEqual(lines[2], "Hardcover: key OK (user reader)")
         self.assertEqual(cli.active_sources(conf), {"abs"})  # what the run then reads

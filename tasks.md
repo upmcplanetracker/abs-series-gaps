@@ -36,4 +36,6 @@
 - [x] 0.6.5 Compare subtitles (franchise titles), Unraid template settings, container names in the docs
 - [x] Tag v0.6.5 after merge (owner)
 - [x] 0.6.6 Weekly Trivy scan
-- [ ] Tag v0.6.6 after merge (owner)
+- [x] Tag v0.6.6 after merge (owner)
+- [x] 0.6.7 Audit: author names with a hyphen in series names, made-up names in the examples
+- [ ] Tag v0.6.7 after merge (owner)
