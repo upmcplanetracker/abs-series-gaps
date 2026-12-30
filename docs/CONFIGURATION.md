@@ -209,8 +209,8 @@ Every run starts by checking each source and Hardcover, before reading the libra
 
 ```text
 Run started 2026-12-15 11:20 EST (abs-series-gaps 0.5.0, Arch: amd64)
-Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user eric)
-Hardcover: key OK (user rickined)
+Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user abs-gaps)
+Hardcover: key OK (user jane)
 Libraries: 1,709 items (Audiobookshelf 1,297, Calibre 412)
    Audiobookshelf / Audiobooks: 1,234 items
    Audiobookshelf / Ebooks: 56 items

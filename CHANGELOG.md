@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.6.7
+
+The app works as before.
+
+- The examples in the docs use made-up user names.
+
 ## 0.6.6
 
 The app works as before.
