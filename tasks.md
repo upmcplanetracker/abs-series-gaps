@@ -38,4 +38,6 @@
 - [x] 0.6.6 Weekly Trivy scan
 - [x] Tag v0.6.6 after merge (owner)
 - [x] 0.6.7 Audit: author names with a hyphen in series names, made-up names in the examples
-- [ ] Tag v0.6.7 after merge (owner)
+- [x] 0.6.7 merged; goes out with v0.7.0
+- [x] 0.7.0 New books by authors (`authors.py`), report over HTTP (`web.py`), with tests, docs
+- [ ] Tag v0.7.0 after merge (owner)

@@ -56,6 +56,21 @@ query SeriesBooks($id: Int!) {
   }
 }"""
 
+# Books, not editions; without duplicates and collections. A book nobody has on a shelf is mostly a wrong entry.
+AUTHOR_BOOKS = """
+query AuthorBooks($names: [String!]!, $since: date!) {
+  books(
+    where: {contributions: {author: {name: {_in: $names}}}, release_date: {_gte: $since},
+            canonical_id: {_is_null: true}, compilation: {_eq: false}, users_count: {_gt: 0}}
+    order_by: [{release_date: desc}, {id: asc}]
+    limit: 100
+  ) {
+    id title slug release_date is_partial_book
+    contributions { contribution author { name } }
+    book_series { position series { name } }
+  }
+}"""
+
 
 def _integer(value):
     """True for an int that is not a bool."""
@@ -198,6 +213,41 @@ class Hardcover:
             "author": as_text((series.get("author") or {}).get("name")),
             "books": books,
         }
+
+    def author_books(self, names, since):
+        """Books by any of these authors, released on or after `since` or announced.
+
+        [{id, title, slug, release_date, authors, series: [(name, position or None)]}]. A full reply
+        may have been cut, so then each half of the names is asked for on its own.
+        """
+        rows = self._rows(AUTHOR_BOOKS, {"names": names, "since": since}, "books")
+        if len(rows) >= ROW_LIMIT and len(names) > 1:
+            half = len(names) // 2
+            return self.author_books(names[:half], since) + self.author_books(names[half:], since)
+        found = []
+        for row in rows:
+            if not isinstance(row, dict) or not _integer(row.get("id")) or row.get("is_partial_book"):
+                continue
+            found.append({
+                "id": row["id"], "title": as_text(row.get("title")), "slug": as_text(row.get("slug")),
+                "release_date": _date(row.get("release_date")),
+                "authors": [as_text(c["author"].get("name")) for c in _dicts(row.get("contributions"))
+                            if isinstance(c.get("author"), dict) and _writes(c.get("contribution"))],
+                "series": [(as_text(s["series"].get("name")), _position(s.get("position")))
+                           for s in _dicts(row.get("book_series")) if isinstance(s.get("series"), dict)],
+            })
+        return found
+
+
+def _dicts(value):
+    """The dicts of a list that comes from Hardcover; [] for anything else."""
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _writes(role):
+    """True for an author's contribution. The role is often empty; narrators and translators have one."""
+    role = as_text(role).casefold()
+    return not role or "author" in role or "writer" in role
 
 
 def book_url(slug):

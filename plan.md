@@ -219,3 +219,11 @@ Decisions (owner, 2026-12-14): read Calibre's `metadata.db` (read-only mount), m
   - `run(outcome=)` collects missing/soon books and summary counts; message: up to 10 books with Hardcover links, rest counted.
   - Webhook URL, ntfy token and Apprise targets registered as secrets (Discord-style webhook URLs carry tokens); log names targets, never URLs.
   - `--notify-test`: one test message to every target, exit 0 all delivered, 1 any failed, 2 none configured.
+
+## 0.7.0: new books by authors, report over HTTP
+
+- **Authors** come from the whole library (ABS `items?limit=0&minified=1`, Calibre `authors`), not only from series: following someone means owning their books. `NEW_BY_AUTHORS=N` is the switch and the threshold in one, or every anthology would add its contributors.
+- One query for 25 authors at a time (`books(where: {contributions: {author: {name: {_in: ...}}}})`), halved when the reply is full, cached like the series. An extra: its failures never fail the run.
+- Books of series in the library are left out, whether or not the series part reported them: there, the user has decided about them.
+- Seen books go into `gaps` with a minus sign, and row 0 says that authors were checked before. No new table and no cache version bump.
+- **HTTP**: a thread in loop mode with a fixed list of two files. One-off runs in the same container must not need the port. No login, like the other report files; the docs say so.

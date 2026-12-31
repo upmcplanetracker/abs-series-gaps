@@ -5,7 +5,7 @@ import sys
 from typing import NamedTuple
 
 from .http import expect, request_json
-from .models import OwnedBook, Series
+from .models import OwnedBook, Series, split_authors
 from .text import as_text, clean_series_name, clean_title, series_key
 
 PAGE_SIZE = 100
@@ -81,6 +81,23 @@ def _library_series(base_url, token, lib, get, warn):
         warn(f"library '{lib['name']}' reported {total} series but returned {len(seen)};"
              " it may have changed during the run")
     return seen.values()
+
+
+def fetch_titles(base_url, token, libraries=(), get=request_json):
+    """[(title, [author, ...])] of every book, in a series or not."""
+    wanted = {name.casefold() for name in libraries}
+    found = []
+    for lib, name in _libraries(base_url, token, get):
+        if lib.get("mediaType") != "book" or (wanted and name.casefold() not in wanted):
+            continue
+        # limit=0 is "no limit" to ABS: one request, so nothing can shift between pages.
+        reply = expect(get(f"{base_url}/api/libraries/{lib['id']}/items?limit=0&minified=1", token),
+                       dict, "ABS library items")
+        for item in expect(reply.get("results"), list, "ABS library items"):
+            if isinstance(item, dict):
+                book = to_owned(item, "")
+                found.append((book.title, split_authors(book.author)))
+    return found
 
 
 class Library(NamedTuple):

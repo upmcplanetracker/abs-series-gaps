@@ -22,10 +22,11 @@ import time
 import traceback
 import zoneinfo
 
-from . import __version__, abs_source, calibre_source, failures, health, notify, preflight
+from . import __version__, abs_source, calibre_source, failures, health, notify, preflight, web
 from . import config as config_module, redact as redact_module, review as review_module
 from .hardcover import Hardcover
 from . import http as http_module
+from .authors import Followed
 from .http import ApiError
 from .models import merge
 from .run import Outcome, run
@@ -173,6 +174,22 @@ def active_sources(config):
     return names
 
 
+def _followed_authors(config, sources):
+    """The authors for NEW_BY_AUTHORS, or None if that is off."""
+    if not config.new_by_authors:
+        return None
+    try:
+        titles = abs_source.fetch_titles(config.abs_url, config.abs_token, config.libraries) if config.uses_abs else []
+    except ApiError as err:
+        # An extra: the series are checked all the same.
+        _warn(f"no new books by authors this time, reading the library failed: {err}")
+        return None
+    for path in config.calibre_libraries or []:
+        if _calibre_source(path) in sources:
+            titles += calibre_source.fetch_titles(path)
+    return Followed(titles, config.new_by_authors, config.ignore_authors)
+
+
 def _describe(names):
     return ", ".join("Audiobookshelf" if n == "abs" else f"Calibre {n.split(':', 1)[1]}" for n in sorted(names))
 
@@ -315,13 +332,17 @@ def _locked_run(config, checks=None):
             hint = " (can the ABS_API_KEY user see the book libraries?)" if config.uses_abs else ""
             raise ApiError(f"no series found in {_describe(sources) or 'any source'}{hint}; "
                            "the previous report is kept")
+        followed = _followed_authors(config, sources)
+        if followed:
+            emit(f"Following {len(followed.names)} authors with at least {config.new_by_authors} "
+                 f"title{'s' * (config.new_by_authors != 1)} in your library")
         failed = run(
             series, config, client, store,
             datetime.date.today().isoformat(), emit, checks,
             # Progress lines go to the log only, not into report.txt.
             progress=lambda line: print(line, flush=True),
             beat=lambda: health.touch(config.directory),
-            outcome=outcome,
+            outcome=outcome, followed=followed,
         )
         emit(f"Run finished {stamp()}")
         # Replace the old report only after a run that reached the end. Report
@@ -507,6 +528,7 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     try:
         hours = config_module.interval_hours(env)
         immediate = config_module.run_on_start(env)
+        port = config_module.web_port(env)
         http_module.DEBUG = config_module.debug(env)
     except ValueError as err:
         print(f"configuration error: {err}", file=sys.stderr)
@@ -518,6 +540,15 @@ def main(env=os.environ, sleep=time.sleep, clock=time.time, argv=()):
     if options:
         # Flags never persist: a one-off run, then exit, even in a looping container's env.
         return run_once(fresh="--fresh" in options, interactive="--review" in options)
+    if port and hours:
+        try:
+            web.start(port, directory)
+        except OSError as err:
+            print(f"configuration error: WEB_PORT: cannot listen on port {port}: {err}", file=sys.stderr)
+            return 2
+        print(f"Serving /report.json and /report.txt on port {port}, without a login", flush=True)
+    elif port:
+        print("warning: WEB_PORT needs RUN_INTERVAL_HOURS above 0: nothing is served by a single run", file=sys.stderr)
     if hours and immediate:
         print("RUN_ON_START is on: running now instead of waiting for the schedule", flush=True)
     elif hours:
