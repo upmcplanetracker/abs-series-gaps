@@ -211,7 +211,7 @@ The findings of the last complete run, for dashboards and scripts. Replaced toge
 ```json
 {
   "schema": 1,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "finished": "2026-12-22T08:06:01-05:00",
   "summary": {"series": 287, "complete": 241, "missing": 14, "series_with_missing": 9, "soon": 5,
               "lacking_format": 0, "review": 6, "failed": 0, "by_authors": 2},
@@ -271,7 +271,7 @@ From elsewhere, publish the port: `PublishPort=8765:8765` in the Quadlet, `ports
 Every run starts by checking each source and Hardcover, before reading the library:
 
 ```text
-Run started 2026-12-15 11:20 EST (abs-series-gaps 0.5.0, Arch: amd64)
+Run started 2026-12-15 11:20 EST (abs-series-gaps 0.7.0, Arch: amd64)
 Audiobookshelf 2.33.1 at http://audiobookshelf:13378: key OK (user abs-gaps)
 Hardcover: key OK (user jane)
 Libraries: 1,709 items (Audiobookshelf 1,297, Calibre 412)
