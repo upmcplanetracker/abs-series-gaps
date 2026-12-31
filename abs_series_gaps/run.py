@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+from . import authors as authors_module
 from .config import list_line
 from .hardcover import book_url, series_url
 from .http import ApiError
@@ -66,7 +67,7 @@ class Progress:
 
 LEGEND = ("Tags: [MISSING] released, not in your library ([MISSING] ... NEW = first seen this run); "
           "[SOON] announced; [FORMAT] owned, but not in a format you want; "
-          "[CHECK] needs a decision from you; [ERROR] lookup failed. "
+          "[CHECK] needs a decision from you; [ERROR] lookup failed; [AUTHOR] new, by an author you have. "
           "Lists: ignore-series.txt, ignore-books.txt, pins.txt in the config folder")
 
 
@@ -83,6 +84,15 @@ class Outcome:
             "kind": kind, "new": new, "series": series.name, "author": series.author,
             "position": book.position, "title": book.title, "release_date": book.release_date or "",
             "hardcover_id": book.id, "url": book_url(book.slug) or "", **extra,
+        })
+
+    def add_by_author(self, book, new):
+        """A book from authors.find; its series is one you don't have."""
+        series, position = book["series"][0] if book["series"] else ("", None)
+        self.books.append({
+            "kind": "author", "new": new, "series": series, "author": book["author"],
+            "position": position, "title": book["title"], "release_date": book["release_date"],
+            "hardcover_id": book["id"], "url": book_url(book["slug"]) or "",
         })
 
 
@@ -240,6 +250,46 @@ def _book_line(tag, book, suffix=""):
     return f"   {tag:<9} #{book.position:g} {book.title}{date} [{book.id}]{suffix}{'  ' + link if link else ''}"
 
 
+def _author_line(book, new):
+    series, position = book["series"][0] if book["series"] else ("", None)
+    number = f" #{position:g}" if position is not None else ""
+    where = f" ({series}{number})" if series else ""
+    link = book_url(book["slug"])
+    return (f"   {'[AUTHOR]':<9} {book['title']}{where} · {book['author']} ({book['release_date']}) [{book['id']}]"
+            f"{'  NEW' if new else ''}{'  ' + link if link else ''}")
+
+
+def _by_authors(followed, config, client, store, today, series_list, reported, emit, outcome):
+    """The [AUTHOR] part of the report; returns the number of books.
+
+    An extra: a failed lookup is said in the report and never costs the run.
+    """
+    try:
+        books, problem = authors_module.find(followed, config, client, store, today, series_list, reported)
+    except DATA_ERRORS as err:
+        books, problem = [], f"unexpected data ({type(err).__name__}: {err})"
+    if not books and not problem:
+        store.mark_author_books([])
+        return 0
+    least = config.new_by_authors
+    emit("")
+    emit(f"== New by authors you have   ({len(followed.names)} with at least {least} "
+         f"title{'s' * (least != 1)}; last {authors_module.RECENT_DAYS} days and announced)")
+    if problem:
+        emit(f"   [ERROR]   lookup failed: {problem}")
+        if books:
+            emit("             below: what is known from before")
+        # Not recorded: books that this run could not see would never be NEW.
+        new = set()
+    else:
+        new = store.mark_author_books([book["id"] for book in books])
+    for book in books:
+        emit(_author_line(book, book["id"] in new))
+        if outcome is not None:
+            outcome.add_by_author(book, book["id"] in new)
+    return len(books)
+
+
 def _hide(series):
     return f"add this line to ignore-series.txt: {list_line(series.name)}"
 
@@ -297,7 +347,7 @@ class Report:
 
 
 def run(series_list, config, client, store, today, emit, checks=None, progress=None, beat=None,
-        clock=time.monotonic, outcome=None):
+        clock=time.monotonic, outcome=None, followed=None):
     """Check every series and emit results. Returns the number of failed series.
 
     Raises ApiError when the run cannot be trusted: bad credentials, exhausted
@@ -307,9 +357,11 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
     `progress` gets a log-only line every PROGRESS_EVERY series that printed
     nothing; series blocks carry the same position in their header. `beat` runs
     before each series (the health file). `outcome` (an Outcome) collects the
-    missing and upcoming books and the summary for notifications.
+    missing and upcoming books and the summary for notifications. `followed`
+    (an authors.Followed) adds new books by those authors.
     """
     report = Report(emit, checks)
+    reported = set()
     emit(LEGEND)
     todo = [s for s in series_list if not _ignored(config, s)]
     report.show_formats = len({f for s in todo for b in s.books for f in b.formats}) > 1
@@ -436,6 +488,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
                 continue
 
             lines = note
+            reported |= {book.id for book in released + upcoming}
             for book in released:
                 new = store.mark_gap(book.id) and not known
                 lines.append(_book_line("[MISSING]", book, "  NEW" if new else ""))
@@ -461,13 +514,19 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
             if progress and checked % PROGRESS_EVERY == 0 and report.blocks == blocks:
                 progress(f"-- {tracker.at(checked)}")
 
+    by_authors = 0
+    if followed and not (checked and failed == checked):
+        if beat:
+            beat()
+        by_authors = _by_authors(followed, config, client, store, today, series_list, reported, emit, outcome)
     emit("")
     for line in _unmatched(config, series_list):
         emit(line)
     summary = (
         f"Summary: {checked} series, {complete} complete, {missing} missing books in "
         f"{with_missing} series, {soon} coming soon, "
-        + (f"{formats} lacking a format, " if config.want_formats else "") +
+        + (f"{formats} lacking a format, " if config.want_formats else "")
+        + (f"{by_authors} new by your authors, " if followed else "") +
         f"{review} need review, {failed} failed, "
         f"{client.requests} Hardcover requests"
     )
@@ -476,7 +535,7 @@ def run(series_list, config, client, store, today, emit, checks=None, progress=N
         outcome.summary = summary
         outcome.counts = {"series": checked, "complete": complete, "missing": missing,
                           "series_with_missing": with_missing, "soon": soon, "lacking_format": formats,
-                          "review": review, "failed": failed}
+                          "review": review, "failed": failed, "by_authors": by_authors}
     if checked and failed == checked:
         raise ApiError("every lookup failed")
     return failed

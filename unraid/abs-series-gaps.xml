@@ -43,5 +43,9 @@
   <Config Name="INCLUDE_FRACTIONAL" Target="INCLUDE_FRACTIONAL" Default="false" Mode="" Description="Prequels (#0) and novellas (#1.5)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="INCLUDE_UPCOMING" Target="INCLUDE_UPCOMING" Default="true" Mode="" Description="[SOON] lines" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="WANT_FORMATS" Target="WANT_FORMATS" Default="" Mode="" Description="audio, ebook or both: also list books you own, but not in that format" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="NEW_BY_AUTHORS" Target="NEW_BY_AUTHORS" Default="0" Mode="" Description="N = also list new books by authors you have at least N titles of; 0 = off" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="IGNORE_AUTHORS" Target="IGNORE_AUTHORS" Default="" Mode="" Description="Authors for NEW_BY_AUTHORS to leave out, ; separated (longer lists: ignore-authors.txt in Config)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="WEB_PORT" Target="WEB_PORT" Default="" Mode="" Description="Optional: serve report.json and report.txt on this port in the container, e.g. 8765 (no login)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Web port" Target="8765" Default="" Mode="tcp" Description="Optional: host port for WEB_PORT=8765" Type="Port" Display="advanced" Required="false" Mask="false"/>
   <Config Name="CACHE_DAYS" Target="CACHE_DAYS" Default="7" Mode="" Description="Longest time a Hardcover result is reused" Type="Variable" Display="advanced" Required="false" Mask="false">7</Config>
 </Container>

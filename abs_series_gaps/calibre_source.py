@@ -152,6 +152,22 @@ def read(path):
     return result
 
 
+def fetch_titles(path):
+    """[(title, [author, ...])] of every book with a file, in a series or not."""
+    db = open_library(path)
+    try:
+        books = {}
+        for book, title, author in db.execute("""
+            SELECT b.id, b.title, a.name FROM books b
+            JOIN books_authors_link l ON l.book = b.id JOIN authors a ON a.id = l.author
+            WHERE EXISTS (SELECT 1 FROM data d WHERE d.book = b.id) ORDER BY l.id
+        """):
+            books.setdefault(book, (as_text(title), []))[1].append(as_text(author).replace("|", ","))
+    finally:
+        db.close()
+    return [(clean_title(title, authors[0])[0], authors) for title, authors in books.values()]
+
+
 def count_books(path):
     """Books with at least one file, in a series or not: the library's size."""
     db = open_library(path)

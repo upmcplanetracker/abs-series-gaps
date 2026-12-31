@@ -216,6 +216,8 @@ def from_dict(value):
 
 def _book_line(book):
     date = f" ({book['release_date']})" if book.get("release_date") else ""
+    if book.get("kind") == "author":
+        return f"{book['author']} · {book['title']}{date}" + (f"\n{book['url']}" if book.get("url") else "")
     position = f"#{book['position']:g} " if book.get("position") is not None else ""
     line = f"{book['series']} · {position}{book['title']}{date}"
     return line + (f"\n{book['url']}" if book.get("url") else "")
@@ -231,22 +233,29 @@ def _listing(books, mark_new):
 
 
 def _plural(n, word):
-    return f"{n} {word}{'s' * (n != 1)}"
+    return f"{n} {word}{'s' * (n != 1 and not word.endswith('s'))}"
 
 
 def for_run(settings, books, summary, counts):
     """The message for a complete run, or None when NOTIFY_ON says to stay quiet.
 
-    `books`: dicts from run.Outcome (kind "missing" or "soon"); `summary`: the
+    `books`: dicts from run.Outcome (kind "missing", "soon", "author", ...); `summary`: the
     report's Summary line; `counts`: its numbers.
     """
     missing = [b for b in books if b["kind"] == "missing"]
     new = [b for b in missing if b["new"]]
+    by_authors = [b for b in books if b["kind"] == "author" and b["new"]]
     data = {"summary": counts, "books": books}
-    if new:
-        series = len({b["series"] for b in new})
-        title = f"{NAME}: {_plural(len(new), 'new missing book')} in {_plural(series, 'series')}"
-        return Message("new", title, "\n".join([*_listing(new, False), "", summary]), data)
+    if new or by_authors:
+        parts = []
+        if new:
+            # Series is its own plural.
+            series = len({b["series"] for b in new})
+            parts.append(f"{_plural(len(new), 'new missing book')} in {_plural(series, 'series')}")
+        if by_authors:
+            parts.append(f"{_plural(len(by_authors), 'new book')} by authors you have")
+        title = f"{NAME}: {' and '.join(parts)}"
+        return Message("new", title, "\n".join([*_listing(new + by_authors, False), "", summary]), data)
     if settings.on == "new":
         return None
     if missing:

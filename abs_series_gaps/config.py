@@ -27,6 +27,9 @@ class Config:
     calibre_libraries: list = None
     notify: notify_module.Settings = None
     want_formats: frozenset = frozenset()
+    # Look for new books by authors you have at least this many titles of; 0: don't.
+    new_by_authors: int = 0
+    ignore_authors: frozenset = frozenset()
     # What was typed in the lists, to name entries that match nothing:
     # {"pins.txt": {normalized series name: name as typed}, "PINS": ..., ...}
     typed: dict = field(default_factory=dict)
@@ -75,6 +78,14 @@ def run_on_start(env=os.environ):
     return _flag(env, "RUN_ON_START", False)
 
 
+def web_port(env=os.environ):
+    """WEB_PORT: where report.json and report.txt are served in loop mode; 0 (the default) means nowhere."""
+    port = _number(env.get("WEB_PORT", "").strip() or "0", "WEB_PORT", 65535)
+    if 0 < port < 1024:
+        raise ValueError("WEB_PORT: use 1024 or higher, the container doesn't run as root")
+    return port
+
+
 def debug(env=os.environ):
     """DEBUG: log every API request and raw reply (headers never, credential fields redacted)."""
     return _flag(env, "DEBUG", False)
@@ -116,6 +127,7 @@ def _flag(env, name, default):
 # Optional list files in CONFIG_DIR, one entry per line, re-read every run.
 IGNORE_SERIES_FILE = "ignore-series.txt"
 IGNORE_BOOKS_FILE = "ignore-books.txt"
+IGNORE_AUTHORS_FILE = "ignore-authors.txt"
 PINS_FILE = "pins.txt"
 
 
@@ -212,4 +224,7 @@ def load(env=os.environ):
         calibre_libraries=calibre,
         notify=notify_module.load(env, _secret),
         want_formats=_formats(env),
+        new_by_authors=_number(env.get("NEW_BY_AUTHORS", "").strip() or "0", "NEW_BY_AUTHORS", 1000),
+        ignore_authors=frozenset(normalize(name) for name in (
+            *_items(env, "IGNORE_AUTHORS"), *_lines(folder, IGNORE_AUTHORS_FILE))),
     )

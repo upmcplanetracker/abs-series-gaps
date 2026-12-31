@@ -21,6 +21,11 @@ Environment=TZ=America/New_York
 #Environment="IGNORE_SERIES=Some Series;Another"
 #Environment="PINS=Some Series=123"
 #Environment=WANT_FORMATS=audio
+# New books by authors you have at least 2 titles of
+#Environment=NEW_BY_AUTHORS=2
+# report.json for Homepage and scripts, no login (docs/CONFIGURATION.md#on-a-dashboard)
+#Environment=WEB_PORT=8765
+#PublishPort=8765:8765
 # Longer lists: ~/abs-series-gaps/ignore-series.txt, ignore-books.txt, pins.txt (one per line)
 # Notifications (docs/CONFIGURATION.md#notifications); test with --notify-test
 #Environment=NTFY_URL=https://ntfy.sh/my-books

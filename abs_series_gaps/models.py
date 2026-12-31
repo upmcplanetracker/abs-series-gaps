@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from .text import series_key
 
 
+def split_authors(text):
+    """ "Brian Herbert, Kevin J. Anderson" -> ["Brian Herbert", "Kevin J. Anderson"]."""
+    return [name.strip() for name in re.split(r",|&|\band\b", text or "") if name.strip()]
+
+
 @dataclass
 class OwnedBook:
     """One library item that belongs to a series."""
@@ -41,12 +46,7 @@ class Series:
     @property
     def authors(self):
         """Every author of every book; co-authors count ("Brian Herbert, Kevin J. Anderson")."""
-        names = set()
-        for book in self.books:
-            for name in re.split(r",|&|\band\b", book.author or ""):
-                if name.strip():
-                    names.add(name.strip())
-        return names
+        return {name for book in self.books for name in split_authors(book.author)}
 
 
 def merge(*series_lists):

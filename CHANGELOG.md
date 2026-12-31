@@ -2,6 +2,14 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.7.0
+
+No setting has to change.
+
+- **New books by authors you have** (`NEW_BY_AUTHORS=2`, off by default): also standalone books and series you don't collect, with a notification. [Details](https://github.com/upmcplanetracker/abs-series-gaps/blob/main/docs/CONFIGURATION.md#new-books-by-authors-you-have)
+- **On your dashboard** (`WEB_PORT`, off by default): serves `report.json` and `report.txt`, with an example for Homepage. [Details](https://github.com/upmcplanetracker/abs-series-gaps/blob/main/docs/CONFIGURATION.md#on-a-dashboard)
+- Notifications about more than one series said "2 seriess".
+
 ## 0.6.7
 
 - Series named after their folder ("Jane Smith-Jones - Spider-Man") lose the author's

@@ -47,6 +47,8 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `INCLUDE_FRACTIONAL` | `false` | Prequels (#0) and novellas (#1.5) |
 | `INCLUDE_UPCOMING` | `true` | `[SOON]` lines |
 | `WANT_FORMATS` | none | `audio`, `ebook` or both: also list books you own, but not in that format ([Formats](#formats)) |
+| `NEW_BY_AUTHORS` | `0` | `N`: also list new books by every author you have at least `N` titles of; `0` is off ([New books by authors](#new-books-by-authors-you-have)) |
+| `IGNORE_AUTHORS` | none | Author names for `NEW_BY_AUTHORS` to leave out, `;` separated; or [`ignore-authors.txt`](#lists) |
 | `CACHE_DAYS` | `7` | Longest time a Hardcover result is reused; each expires after 70-100% of it, so they don't all come due in one run |
 | `NTFY_URL` | none | ntfy topic URL, e.g. `https://ntfy.sh/my-books` ([Notifications](#notifications)) |
 | `NTFY_TOKEN` or `NTFY_TOKEN_FILE` | none | ntfy access token, for a protected topic |
@@ -54,15 +56,16 @@ Everything is set by environment variables. Compose reads them from `.env` ([.en
 | `APPRISE_TARGETS` or `APPRISE_TARGETS_FILE` | none | Apprise URLs for the stateless endpoint, space or comma separated |
 | `APPRISE_TAG` | none | Tag(s) to notify in a saved Apprise config |
 | `WEBHOOK_URL` or `WEBHOOK_URL_FILE` | none | Any URL that takes a JSON `POST` |
-| `NOTIFY_ON` | `new` | `new`: only when a run finds `NEW` missing books; `missing`: whenever anything is missing; `always`: every complete run |
+| `NOTIFY_ON` | `new` | `new`: only when a run finds `NEW` books; `missing`: whenever anything is missing; `always`: every complete run |
 | `NOTIFY_ERRORS` | `true` | Also notify when a run is aborted or a key is rejected |
+| `WEB_PORT` | none | Serve `report.json` and `report.txt` on this port (1024 or higher), for [Homepage](#on-a-dashboard) and scripts. No login. Only in loop mode |
 | `CONFIG_DIR` | `/config` | Holds `cache.db`, `report.txt`, `report.json`, the lists, the run lock `.lock` and `.failures` (failures already notified); must be local disk (file locks) |
 
 In a Quadlet unit, quote the whole assignment if it has spaces: `Environment="PINS=Some Series=123"`. For more than a few entries, use the list files below.
 
 ## Notifications
 
-Optional. Set one or more targets; each complete run then sends one message, as `NOTIFY_ON` says. With the default `new`, you hear only about books that appeared since the last run (the same ones marked `NEW` in the report); the first run, and the first run with a new source, mark nothing `NEW`, so they stay quiet.
+Optional. Set one or more targets; each complete run then sends one message, as `NOTIFY_ON` says. With the default `new`, you hear only about books that appeared since the last run (the same ones marked `NEW` in the report, with `NEW_BY_AUTHORS` also those by your authors); the first run, and the first run with a new source, mark nothing `NEW`, so they stay quiet.
 
 ```text
 abs-series-gaps: 2 new missing books in 2 series
@@ -80,7 +83,7 @@ Up to 10 books are listed with their Hardcover links; the rest are counted ("and
 |---|---|---|
 | ntfy | `NTFY_URL=https://ntfy.sh/my-books` | Self-hosted too (`http://ntfy:80/books`). Protected topic: `NTFY_TOKEN=tk_...`. Failures are sent with high priority. |
 | Apprise | `APPRISE_URL=http://apprise:8000/notify/abs` | Needs an [Apprise API](https://github.com/caronc/apprise-api) container; reaches everything Apprise supports (Discord, Telegram, Pushover, Gotify, email, ...). Use a saved config key, optionally `APPRISE_TAG`, or `APPRISE_URL=http://apprise:8000/notify` plus `APPRISE_TARGETS=discord://...`. |
-| Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`/`format`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
+| Webhook | `WEBHOOK_URL=https://...` | JSON `POST`: `source`, `version`, `event` (`new`, `missing`, `complete`, `error`, `test`), `title`, `message`, `summary` (counts) and `books` (each with `kind` `missing`/`soon`/`format`/`author`, `new`, `series`, `author`, `position`, `title`, `release_date`, `hardcover_id`, `url`). Home Assistant, n8n, Node-RED. |
 
 - Errors: an aborted run or a rejected key sends `abs-series-gaps: run failed` with the reason, unless `NOTIFY_ERRORS=false`. The same failure is sent at most once a day until a run completes, so a container that restarts over and over on an expired key doesn't send a message each time.
 - A target that can't be reached is retried twice, then logged as a warning (`warning: ntfy notification failed: HTTP 403`). It never fails the run or changes the report. The message stays queued in `cache.db` and is tried once at the start of each later run; it is dropped after at least 3 runs and 3 days.
@@ -118,6 +121,7 @@ Ignores and pins can also live in plain text files in the config folder (`/confi
 | `ignore-series.txt` | Series name (cleaned or as in your library) | `Golden State` |
 | `ignore-books.txt` | Hardcover book ID, optional `# note` | `430559  # A Court of Splintered Harmony` |
 | `pins.txt` | `Series name = Hardcover series ID`, optional `# note` | `DUNE: The Schools of Dune Trilogy = 50902` |
+| `ignore-authors.txt` | Author name, for `NEW_BY_AUTHORS` | `James Patterson` |
 
 Every `[CHECK]` prints the exact line to add. `--review` adds them for you.
 
@@ -163,6 +167,7 @@ When the library holds both audiobooks and ebooks, or both Audiobookshelf and Ca
 | `[SOON]` | Has a future release date |
 | `[CHECK]` | Needs you; the next line says what to add to `pins.txt` or `ignore-series.txt` (or use `--review`). Kinds: unsure match; no series by this name and author (often a standalone book that ABS has as a series); matched series has no numbered books; you own the collection itself; all items share one title, apart from "Part 1" and the like (one book in parts, or a narrator in the title field) |
 | `[FORMAT]` | You own it, but not in a format named in `WANT_FORMATS` ([Formats](#formats)) |
+| `[AUTHOR]` | New or announced, by an author you have ([New books by authors](#new-books-by-authors-you-have)) |
 | `[ERROR]` | Lookup failed for this series. If an earlier result is cached, its findings follow with the date they are from; the series counts as failed, not complete. Not after you changed its books or its pin: then the old match may be wrong |
 
 `[MISSING]` and `[SOON]` lines end with the book's Hardcover page; the `[number]` before it is the ID for `ignore-books.txt`.
@@ -182,6 +187,23 @@ A book you own in any format is never `[MISSING]`. To also see which ones you la
 - A copy is recognized by its number or title. One that fits neither may be the copy in question, so then nothing is reported.
 - A series that only lacks formats still counts as complete. `[FORMAT]` books never cause a notification and are never `NEW`.
 
+### New books by authors you have
+
+Series only tell you about the next book in a series. With `NEW_BY_AUTHORS=2`, the end of the report also lists new books by every author you have at least two titles of, anywhere in the library:
+
+```text
+== New by authors you have   (143 with at least 2 titles; last 180 days and announced)
+   [AUTHOR]  A Standalone Book · Ann Author (2026-11-03) [812345]  NEW  https://hardcover.app/books/...
+   [AUTHOR]  First of Another Series (Another Series #1) · Ann Author (2027-02-10) [812346]  https://hardcover.app/books/...
+```
+
+- Released in the last 180 days, or announced (not with `INCLUDE_UPCOMING=false`).
+- Not listed: books you have, books already reported above, and books of any series in your library or on your ignore list.
+- Hide a book with `ignore-books.txt`, an author with `ignore-authors.txt`.
+- `NEW` marks a book the first time it is seen, and [notifications](#notifications) name it with the new missing books. The first run with this setting marks nothing. Lowering the number later adds authors, and their books do count as `NEW` once.
+- Authors are found by name. `J.K.` and `J. K.` are both tried; a pen name or another spelling isn't.
+- Costs one request to Hardcover per 25 authors, every `CACHE_DAYS`. If it fails, the report says so and the rest of the run isn't affected.
+
 ### report.json
 
 The findings of the last complete run, for dashboards and scripts. Replaced together with `report.txt`:
@@ -192,16 +214,57 @@ The findings of the last complete run, for dashboards and scripts. Replaced toge
   "version": "0.6.0",
   "finished": "2026-12-22T08:06:01-05:00",
   "summary": {"series": 287, "complete": 241, "missing": 14, "series_with_missing": 9, "soon": 5,
-              "lacking_format": 0, "review": 6, "failed": 0},
+              "lacking_format": 0, "review": 6, "failed": 0, "by_authors": 2},
   "books": [{"kind": "missing", "new": true, "series": "Sprawl", "author": "William Gibson", "position": 3.0,
              "title": "Mona Lisa Overdrive", "release_date": "1988-10-01", "hardcover_id": 3,
              "url": "https://hardcover.app/books/mona-lisa-overdrive"}]
 }
 ```
 
-- `kind` is `missing`, `soon` or `format`; `format` books also have `have` and `lacking` lists.
+- `kind` is `missing`, `soon`, `format` or `author`; `format` books also have `have` and `lacking` lists. For `author` books, `series` and `position` can be empty and `null`.
 - Check `finished` for freshness: a failed run leaves the file as it was.
-- It is only a file. A dashboard that reads URLs, such as Homepage's `customapi` widget, needs a web server (Caddy, nginx) that serves this one file. Don't serve the whole config folder.
+
+### On a dashboard
+
+`WEB_PORT=8765` serves `/report.json` and `/report.txt`, and nothing else from the config folder. There is no login: whoever reaches the port can read which books you have series of. The keys are never in there.
+
+A dashboard in the same container network needs no published port. For [Homepage](https://gethomepage.dev/widgets/services/customapi/), in `services.yaml`:
+
+```yaml
+- Missing books:
+    icon: mdi-book-search
+    widget:
+      type: customapi
+      url: http://systemd-abs-series-gaps:8765/report.json   # the container's name
+      refreshInterval: 600000
+      mappings:
+        - field: summary.missing
+          label: Missing
+          format: number
+        - field: summary.soon
+          label: Coming soon
+          format: number
+        - field: summary.by_authors   # with NEW_BY_AUTHORS
+          label: By authors
+          format: number
+        - field: finished
+          label: Checked
+          format: relativeDate
+```
+
+Or the books themselves:
+
+```yaml
+      display: dynamic-list
+      mappings:
+        items: books
+        name: title
+        label: series
+        limit: 10
+        target: "{url}"
+```
+
+From elsewhere, publish the port: `PublishPort=8765:8765` in the Quadlet, `ports: ["8765:8765"]` in Compose. Before the first complete run the answer is 404.
 
 ## Key check
 

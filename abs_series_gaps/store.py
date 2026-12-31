@@ -179,6 +179,20 @@ class Store:
         self._new.append((book_id,))
         return seen is None and not self.first_run
 
+    def mark_author_books(self, book_ids):
+        """Record books by followed authors; the IDs among them that were not seen on an earlier run.
+
+        Kept apart from the gaps of series by a minus sign: a book can be old news here and still be
+        NEW as a gap, once you have its series. The row 0 says that authors have been checked before;
+        until then every book would be NEW.
+        """
+        def seen(row):
+            return self._db.execute("SELECT 1 FROM gaps WHERE book_id = ?", (row,)).fetchone() is not None
+        started = seen(0) and not self.first_run
+        new = {book_id for book_id in book_ids if started and not seen(-book_id)}
+        self._new += [(0,), *((-book_id,) for book_id in book_ids)]
+        return new
+
     def close(self):
         """Close the database, discarding anything uncommitted."""
         self._db.close()
