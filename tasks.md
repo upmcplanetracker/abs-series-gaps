@@ -40,4 +40,5 @@
 - [x] 0.6.7 Audit: author names with a hyphen in series names, made-up names in the examples
 - [x] 0.6.7 merged; goes out with v0.7.0
 - [x] 0.7.0 New books by authors (`authors.py`), report over HTTP (`web.py`), with tests, docs
-- [ ] Tag v0.7.0 after merge (owner)
+- [x] Tag v0.7.0 after merge (owner)
+- [x] README: sample report as v0.7.0 prints it; docs compared with the code (docs only, no version)
