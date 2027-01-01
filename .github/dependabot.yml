@@ -16,8 +16,9 @@ updates:
       include: scope
   - package-ecosystem: docker
     directory: /
+    # Weekly: the base image is pinned to a digest, so its security fixes only come this way.
     schedule:
-      interval: monthly
+      interval: weekly
     cooldown:
       default-days: 7
     commit-message:
