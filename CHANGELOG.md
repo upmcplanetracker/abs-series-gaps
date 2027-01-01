@@ -2,6 +2,12 @@
 
 Release notes for each tag are taken from the matching section below.
 
+## 0.7.1
+
+Nothing changes in the program.
+
+- The base image is pinned to a digest, so a new build can't pick up a changed one unnoticed. Dependabot looks for updates every week.
+
 ## 0.7.0
 
 No setting has to change.

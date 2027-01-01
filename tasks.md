@@ -42,3 +42,5 @@
 - [x] 0.7.0 New books by authors (`authors.py`), report over HTTP (`web.py`), with tests, docs
 - [x] Tag v0.7.0 after merge (owner)
 - [x] README: sample report as v0.7.0 prints it; docs compared with the code (docs only, no version)
+- [x] 0.7.1 Base image pinned to a digest, weekly updates for it
+- [ ] Tag v0.7.1 after merge (owner)
